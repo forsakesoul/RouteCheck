@@ -1,0 +1,15 @@
+/build/
+/RouteCheck
+.DS_Store
+
+# Local preferences, generated configurations and default draft exports
+/personal.yaml
+/location.json
+/RouteCheck.yaml
+/*-verge.yaml
+
+# Never track MyGo update signing keys
+mygo-update.key
+
+# Local HTML mockups are not part of the desktop release.
+/prototype/*.html

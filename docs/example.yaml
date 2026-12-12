@@ -1,0 +1,12 @@
+# 导入后，在「候选线路」中重新选择本机已有的节点或策略组。
+version: 1
+plans:
+  - app: Codex CLI
+    target: 示例节点-美国
+    conditions:
+      - field: 出口地区
+        value: US
+      - field: Check 耗时
+        value: "1500"
+      - field: 本地分流匹配
+        value: chatgpt.com

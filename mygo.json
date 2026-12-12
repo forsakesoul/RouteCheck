@@ -1,0 +1,15 @@
+{
+  "name": "RouteCheck",
+  "identifier": "dev.forsakesoul.routecheck",
+  "version": "0.0.1",
+  "updates": {
+    "github": "forsakesoul/RouteCheck",
+    "publicKey": "u3ihy0ks3JDVnzjcaLQcqQXKPVqzCxwFFgHui4wJcvM=",
+    "deltas": 0
+  },
+  "main": ".",
+  "icon": "assets/icon.png",
+  "resources": ["LICENSE"],
+  "out": "build",
+  "macos": { "minimumSystemVersion": "13.0" }
+}

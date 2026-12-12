@@ -1,0 +1,2271 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+  />
+  <title>RouteCheck · 线路与通过条件</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #e9edf3;
+      color: #202738;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        "PingFang SC",
+        sans-serif;
+      --blue: #106a77;
+      --line: #e5e8ef;
+      --muted: #657086;
+    }
+    button,
+    select,
+    input {
+      font: inherit;
+      color: inherit;
+      background: white;
+      border: 1px solid #d9dee8;
+      border-radius: 8px;
+      padding: 7px 12px;
+      min-height: 34px;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button:hover:not(:disabled),
+    select:hover {
+      border-color: var(--blue);
+      color: var(--blue);
+    }
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.48;
+    }
+    button.primary {
+      background: var(--blue);
+      color: white;
+      border-color: transparent;
+      font-weight: 600;
+      padding: 9px 19px;
+    }
+    button.primary:hover:not(:disabled) {
+      background: #353ab6;
+      color: white;
+    }
+    button.primary:disabled {
+      background: #dfe3eb;
+      color: #747f93;
+      opacity: 1;
+    }
+    button.link {
+      border: 0;
+      background: none;
+      color: var(--blue);
+      padding: 5px 7px;
+    }
+    button.del {
+      color: #a94546;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible {
+      outline: 3px solid #969bff;
+      outline-offset: 2px;
+    }
+    #shell {
+      max-width: 1150px;
+      margin: clamp(12px, 4vh, 50px) auto;
+      background: white;
+      border-radius: 18px;
+      box-shadow:
+        0 18px 60px #2837501a,
+        0 2px 5px #28375014;
+      overflow: hidden;
+      border: 1px solid #dce1eb;
+    }
+    header,
+    .row,
+    .actions,
+    .brand,
+    .line,
+    .item,
+    .rail,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header {
+      background: #fafbfd;
+      padding: 13px 20px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .grow {
+      flex: 1;
+    }
+    small,
+    .muted,
+    .hint {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 222px minmax(0, 1fr);
+    }
+    aside {
+      background: #f6f7fb;
+      border-right: 1px solid var(--line);
+      padding: 26px 14px;
+      display: flex;
+      flex-direction: column;
+    }
+    .brand {
+      font-size: 18px;
+      font-weight: 680;
+      margin: 0 10px 30px;
+    }
+    .brand svg {
+      background: var(--blue);
+      border-radius: 10px;
+      padding: 6px;
+    }
+    .caption {
+      color: var(--muted);
+      font-size: 12px;
+      margin: 0 12px 10px;
+    }
+    .item {
+      width: 100%;
+      text-align: left;
+      border: 0;
+      background: none;
+      margin: 3px 0;
+      padding: 12px 10px;
+    }
+    .item.active {
+      background: #e7e9ff;
+      color: #383fba;
+    }
+    .item small {
+      display: block;
+      font-size: 11px;
+    }
+    .icon {
+      width: 33px;
+      height: 33px;
+      display: grid;
+      place-items: center;
+      border-radius: 10px;
+      background: #fff1e9;
+      color: #c55e34;
+      font-size: 24px;
+      font-weight: 600;
+    }
+    .i1 {
+      background: #e0f2ff;
+      color: #1971b2;
+      font: 600 16px monospace;
+    }
+    .i2 {
+      background: #ece5ff;
+      color: #7750c4;
+    }
+    .asidefoot {
+      margin: 40px 10px 0;
+      border-top: 1px solid var(--line);
+      padding-top: 18px;
+      font-size: 13px;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 100%;
+      background: #8994a7;
+      margin-right: 7px;
+    }
+    article {
+      padding: 26px 32px 20px;
+      min-width: 0;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 25px;
+      font-weight: 670;
+      letter-spacing: -0.5px;
+    }
+    h2 {
+      font-size: 16px;
+    }
+    p {
+      margin-top: 4px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 6px;
+      color: #5059b7;
+      background: #eef0ff;
+      padding: 4px 9px;
+      font-size: 12px;
+      font-weight: 550;
+    }
+    .route {
+      display: grid;
+      grid-template-columns: 1fr 42px 1fr;
+      align-items: center;
+      padding: 19px 22px;
+      background: #f7f8fc;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      margin: 20px 0 14px;
+    }
+    .node {
+      font-weight: 600;
+      font-size: 17px;
+      margin: 7px 0;
+      overflow-wrap: anywhere;
+    }
+    .route select {
+      width: 100%;
+      font-weight: 600;
+      font-size: 16px;
+      margin: 5px 0;
+      color: #3a41b6;
+      border-color: #b6baf0;
+    }
+    .arrow {
+      color: #818ba2;
+      font-size: 23px;
+    }
+    .rail {
+      font-size: 13px;
+      color: #4c5770;
+      flex-wrap: wrap;
+    }
+    .rail b {
+      color: var(--blue);
+    }
+    .checkhead {
+      margin: 24px 0 10px;
+    }
+    .box {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .line {
+      padding: 11px 15px;
+      border-top: 1px solid var(--line);
+      min-height: 53px;
+    }
+    .line:first-child {
+      border: 0;
+    }
+    .line .grow {
+      overflow-wrap: anywhere;
+    }
+    .line small {
+      display: block;
+      font-size: 12px;
+    }
+    .status {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      min-width: 66px;
+    }
+    .ok {
+      color: #087858;
+    }
+    .bad {
+      color: #b33c39;
+    }
+    .line .link {
+      font-size: 13px;
+    }
+    .baselineCheck {
+      background: #fafbfd;
+    }
+    .hint {
+      margin: 9px 0 0;
+      overflow-wrap: anywhere;
+    }
+    .actions {
+      margin-top: 21px;
+      flex-wrap: wrap;
+    }
+    .actions .grow {
+      min-width: 145px;
+    }
+    .actions b {
+      font-size: 13px;
+    }
+    footer {
+      background: #f9fafd;
+      border-top: 1px solid var(--line);
+      padding: 12px 22px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    footer button {
+      font-size: 13px;
+      min-height: 30px;
+      padding: 5px 10px;
+    }
+    .chosen {
+      color: var(--blue);
+      border-color: #b6baf0;
+      background: #eff0ff;
+    }
+    dialog {
+      width: min(430px, 94vw);
+      padding: 24px;
+      border: 0;
+      border-radius: 16px;
+      color: inherit;
+      box-shadow: 0 18px 80px #16244842;
+    }
+    dialog::backdrop {
+      background: #15204250;
+    }
+    dialog label {
+      display: block;
+      margin: 15px 0;
+    }
+    dialog input,
+    dialog select {
+      display: block;
+      width: 100%;
+      margin-top: 5px;
+    }
+    dialog p {
+      margin: 12px 0;
+      overflow-wrap: anywhere;
+    }
+    #guide {
+      width: 100%;
+      color: var(--muted);
+    }
+    .mark {
+      color: var(--blue);
+      font-weight: 650;
+    }
+    @media (max-width: 1160px) {
+      #shell {
+        margin: 12px;
+      }
+    }
+    @media (max-width: 880px) {
+      main {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        padding: 8px 15px;
+        flex-direction: row;
+        gap: 4px;
+      }
+      .asidefoot,
+      .brand,
+      .caption,
+      aside .grow,
+      .item small {
+        display: none;
+      }
+      .item {
+        justify-content: center;
+        padding: 6px;
+      }
+      .icon {
+        font-size: 17px;
+        width: 25px;
+        height: 25px;
+      }
+      article {
+        padding: 20px;
+      }
+      .line {
+        gap: 5px;
+        padding: 10px;
+      }
+      .actions .grow {
+        flex-basis: 100%;
+      }
+    }
+    @media (max-width: 590px) {
+      #shell {
+        margin: 0;
+        border-radius: 0;
+      }
+      .route {
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+      .arrow,
+      .item .icon {
+        display: none;
+      }
+      .row,
+      .line {
+        flex-wrap: wrap;
+      }
+      .line .grow {
+        flex-basis: 70%;
+      }
+      .item {
+        font-size: 12px;
+      }
+      .line .link {
+        padding: 3px 6px;
+      }
+      article {
+        padding: 15px;
+      }
+      footer {
+        padding: 12px;
+      }
+      .checkhead {
+        gap: 3px;
+      }
+      .actions {
+        gap: 6px;
+      }
+      .actions button {
+        padding: 8px 10px;
+      }
+      h1 {
+        font-size: 21px;
+      }
+    }
+    :root {
+      color-scheme: dark;
+    }
+    body {
+      --blue: #5ce9d2;
+      --line: #233342;
+      --muted: #9cabbf;
+      background:
+        radial-gradient(ellipse at 24% 0, #103443, transparent 55%),
+        radial-gradient(ellipse at 88% 100%, #1b193e, transparent 52%), #050b12;
+      color: #e8f2fc;
+      min-height: 100vh;
+    }
+    #shell {
+      background: #0b131f;
+      border-color: #304050;
+      max-width: 1190px;
+      margin: 2vh auto;
+      box-shadow: 0 24px 90px #0008;
+    }
+    header,
+    aside,
+    footer {
+      background: #0e1825;
+    }
+    header {
+      padding: 10px 20px;
+    }
+    aside {
+      padding: 24px 15px;
+    }
+    .brand {
+      letter-spacing: -0.4px;
+      font-size: 20px;
+    }
+    .brand svg {
+      background: linear-gradient(145deg, #229f9e, #164152);
+      box-shadow: 0 0 20px #36e4cf21;
+    }
+    .caption,
+    footer > b {
+      font:
+        600 11px/1.6 ui-monospace,
+        monospace;
+      letter-spacing: 1px;
+      color: #92a5b9;
+    }
+    button,
+    input,
+    select,
+    dialog {
+      background: #152232;
+      border-color: #304257;
+      color: #e4edf6;
+    }
+    button:hover:not(:disabled) {
+      background: #203341;
+    }
+    .item {
+      background: transparent;
+    }
+    .item.active,
+    .chosen {
+      background: linear-gradient(105deg, #153b40, #102931);
+      box-shadow: inset 0 0 0 1px #23615e;
+      color: #78f6dc;
+      border-color: transparent;
+    }
+    .item b {
+      font-size: 15px;
+    }
+    .item small {
+      color: #a2b6c8;
+    }
+    .icon {
+      background: #392827;
+      color: #ff9f70;
+    }
+    .i1 {
+      background: #182d47;
+      color: #87cfff;
+    }
+    .i2 {
+      background: #272540;
+      color: #c3a4ff;
+    }
+    .dot {
+      background: #ffbd78;
+    }
+    article {
+      padding: 21px 28px;
+    }
+    .pill {
+      background: #19303b;
+      color: #86e3dc;
+      border: 1px solid #234451;
+      border-radius: 20px;
+      padding: 2px 10px;
+    }
+    h1 + .pill {
+      background: #27243c;
+      color: #c5b5ff;
+      border-color: #42395f;
+    }
+    .hero {
+      margin-top: 15px;
+      border: 1px solid #2a4356;
+      border-radius: 15px;
+      background:
+        radial-gradient(ellipse at 70% 28%, #006e7536, transparent 45%),
+        radial-gradient(ellipse at 20% 20%, #6355ca26, transparent 48%), #091622;
+    }
+    .routeMap {
+      position: relative;
+      overflow: hidden;
+    }
+    .routeSignal {
+      pointer-events: none;
+      position: absolute;
+      top: -3px;
+      left: -3px;
+      width: 6px;
+      height: 6px;
+      opacity: 0;
+      border-radius: 50%;
+      background: white;
+      box-shadow: 0 0 3px 2px currentColor, 0 0 12px 4px currentColor;
+    }
+    .ocean {
+      display: block;
+      width: 100%;
+      background:
+        linear-gradient(#87d5ff0a 1px, transparent 1px),
+        linear-gradient(90deg, #87d5ff0a 1px, transparent 1px);
+      background-size: 32px 32px;
+    }
+    .route {
+      margin: 0;
+      border: none;
+      border-radius: 0;
+      border-top: 1px solid #345265;
+      background: linear-gradient(100deg, #0a292e, #0e1c29 44%, #211e36);
+      padding: 12px 23px;
+      grid-template-columns: 1fr 66px 1fr;
+    }
+    .route small {
+      color: #b4c9d6;
+      font-size: 12px;
+    }
+    .node,
+    .route select {
+      font:
+        600 17px/1.45 ui-monospace,
+        monospace;
+      color: #70f0d0;
+      margin: 3px 0;
+    }
+    .route select {
+      color: #d0baff;
+      background: #1c1d34;
+      border-color: #554875;
+      padding: 5px 9px;
+    }
+    .arrow {
+      color: #92a2bf;
+    }
+    .route > div:first-child small:first-child:before,
+    .route label:before {
+      content: "";
+      display: inline-block;
+      width: 23px;
+      vertical-align: middle;
+      border-top: 2px solid #52f4d3;
+      margin-right: 8px;
+    }
+    .route label:before {
+      border-top: 2px dashed #ba9aff;
+    }
+    .rail {
+      color: #9fadc0;
+      margin-top: 10px;
+      font-size: 12px;
+    }
+    .checkhead {
+      margin: 15px 0 9px;
+    }
+    .box {
+      background: #101b29;
+    }
+    .line {
+      padding: 8px 14px;
+      min-height: 49px;
+    }
+    .line:hover {
+      background: #152434;
+    }
+    .baselineCheck {
+      background: #122130;
+    }
+    .symbol {
+      display: grid;
+      place-items: center;
+      width: 31px;
+      height: 31px;
+      background: #1a2c3e;
+      border-radius: 8px;
+      color: #9ad7ee;
+      font-size: 19px;
+    }
+    .status {
+      font-weight: 550;
+      margin-right: 12px;
+    }
+    .ok {
+      color: #60ecc2;
+    }
+    .bad,
+    button.del {
+      color: #ff929c;
+    }
+    .line .del {
+      color: #c498a7;
+    }
+    .line b {
+      font-weight: 550;
+    }
+    .line small {
+      color: #99adc1;
+    }
+    .actions {
+      margin-top: 13px;
+    }
+    .actions button[onclick="run()"],
+    button.primary:not(:disabled) {
+      background: #5fe4cc;
+      color: #061b1b;
+      border-color: transparent;
+      font-weight: 650;
+      box-shadow: 0 3px 18px #2bffd01a;
+    }
+    .actions button[onclick="run()"]:hover:not(:disabled),
+    button.primary:hover:not(:disabled) {
+      background: #91ffeb;
+      color: #071820;
+    }
+    button.primary:disabled {
+      background: #1b2838;
+      color: #8595ab;
+    }
+    summary {
+      cursor: pointer;
+    }
+    .hint {
+      font-size: 12px;
+    }
+    footer {
+      margin-top: 25px;
+      padding: 19px 8px 8px;
+      background: transparent;
+    }
+    footer > .grow {
+      display: none;
+    }
+    #cases {
+      width: 100%;
+      display: grid;
+      gap: 5px;
+    }
+    #cases button {
+      text-align: left;
+      padding: 7px 12px;
+    }
+    #cases button:before {
+      content: "○";
+      margin-right: 8px;
+    }
+    #cases button.chosen:before {
+      content: "◉";
+    }
+    footer > button {
+      width: 100%;
+      background: transparent;
+      color: var(--muted);
+    }
+    #guide {
+      font-size: 12px;
+    }
+    .asidefoot {
+      margin: 20px 8px 0;
+    }
+    dialog {
+      border: 1px solid #34506a;
+    }
+    dialog::backdrop {
+      background: #020913b8;
+      backdrop-filter: blur(5px);
+    }
+    @media (min-width: 881px) {
+      .line .grow {
+        display: flex;
+        align-items: center;
+        font-size: 0;
+        gap: 8px;
+      }
+      .line .grow b {
+        font-size: 14px;
+      }
+      .line {
+        min-height: 50px;
+      }
+      .line .grow b {
+        min-width: 138px;
+      }
+    }
+    @media (max-width: 1200px) {
+      #shell {
+        margin: 8px;
+      }
+    }
+    @media (max-width: 880px) {
+      main {
+        display: flex;
+        flex-direction: column;
+      }
+      aside {
+        display: contents;
+      }
+      .brand {
+        display: none;
+      }
+      nav#apps {
+        display: flex !important;
+        padding: 8px;
+      }
+      footer {
+        order: 3;
+        padding: 12px;
+        margin: 0;
+      }
+      #cases {
+        display: flex;
+        width: auto;
+        flex-wrap: wrap;
+      }
+      footer > button {
+        width: auto;
+      }
+      article {
+        padding: 15px;
+      }
+      .route {
+        grid-template-columns: 1fr 28px 1fr;
+      }
+      .node,
+      .route select {
+        font-size: 14px;
+      }
+    }
+    @media (max-width: 590px) {
+      .route {
+        grid-template-columns: 1fr;
+        padding: 12px;
+      }
+      .ocean {
+        width: 100%;
+      }
+      .line .grow {
+        flex-basis: 60%;
+      }
+      .line .status {
+        margin-right: 0;
+      }
+      .line {
+        justify-content: space-between;
+      }
+      .line > div:last-child {
+        margin-left: auto;
+      }
+      .checkhead .pill {
+        display: none;
+      }
+      .rail {
+        display: block;
+      }
+      .symbol {
+        display: none;
+      }
+      .item {
+        padding: 8px 2px;
+      }
+      .line small {
+        font-size: 11px;
+      }
+    }
+    @media (min-width: 881px) and (max-height: 1000px) {
+      .ocean {
+        max-height: 210px;
+      }
+      .line {
+        min-height: 43px;
+        padding-block: 4px;
+      }
+      .route {
+        padding-block: 6px;
+      }
+      article {
+        padding-block: 13px;
+      }
+      .asidefoot {
+        margin-top: 10px;
+      }
+      .brand {
+        margin-bottom: 14px;
+      }
+    }
+    button.resultLink,
+    button.status {
+      padding: 4px 7px;
+      background: transparent;
+      border-color: currentColor;
+      border-radius: 7px;
+      font-size: 12px;
+      min-height: 28px;
+    }
+    button.status {
+      min-width: 84px;
+    }
+    button.resultLink {
+      border: 0;
+      padding-left: 0;
+      font-size: 13px;
+    }
+    .report {
+      min-height: 26px;
+    }
+    .report:disabled {
+      opacity: 1;
+    }
+    .geoBar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 14px 0;
+      flex-wrap: wrap;
+    }
+    .geoBar button {
+      font-size: 12px;
+      padding: 4px 10px;
+      min-height: 28px;
+    }
+    #origin {
+      max-width: 180px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #c4f7ff;
+    }
+    .geoBar small {
+      margin-left: auto;
+      font-size: 12px;
+    }
+    .geoBar .candidate {
+      color: #dac1ff;
+      border-color: #977ac0;
+      background: #312c49;
+    }
+    .journey {
+      font-size: 13px;
+      text-align: center;
+      padding: 6px 8px 11px;
+      color: #d6e8f5;
+    }
+    .journey b {
+      color: #63efd4;
+    }
+    .journey.preview b {
+      color: #ceb2fc;
+    }
+    .evidence {
+      padding: 13px;
+      background: #0d1928;
+      border-radius: 10px;
+      overflow-wrap: anywhere;
+    }
+    .evidence p {
+      margin: 5px 0;
+    }
+    .evidence small {
+      display: block;
+    }
+    .evidence b {
+      margin-right: 9px;
+    }
+    @media (max-width: 620px) {
+      .geoBar small {
+        margin: 0;
+      }
+      .geoBar {
+        padding: 9px;
+      }
+      .journey {
+        font-size: 12px;
+      }
+      .checkhead button.report {
+        display: block;
+      }
+      .line .grow {
+        flex-basis: 55%;
+      }
+      button.status {
+        margin-right: 0;
+      }
+      .ocean {
+        min-height: 105px;
+      }
+    }
+    button.status.bad:hover:not(:disabled) {
+      color: #ff929c;
+    }
+    button.status span {
+      display: inline-block;
+    }
+    button.status[aria-expanded="true"] span {
+      transform: rotate(180deg);
+    }
+    .inspect:not([hidden]) {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 15px;
+      background: #0d1928;
+      border-left: 3px solid #4bc7bf;
+      padding: 6px 16px 9px 35px;
+      font-size: 13px;
+    }
+    .trace {
+      border-left: 1px solid #293d51;
+      padding: 0 16px;
+      margin: 10px 0;
+      overflow-wrap: anywhere;
+    }
+    .trace small,
+    .trace b {
+      display: block;
+      margin: 4px 0;
+    }
+    .trace b {
+      color: #b8a3ff;
+    }
+    .permission,
+    .picker {
+      min-width: 0;
+    }
+    .permission small,
+    .connect {
+      display: block;
+    }
+    .connect {
+      width: 100%;
+      margin: 7px 0;
+      color: #d3bcff;
+      background: #25213c;
+      border-color: #645492;
+    }
+    .permission p {
+      font-size: 13px;
+      margin: 7px 0;
+      color: #c0cde3;
+    }
+    .picker .link {
+      min-height: 24px;
+      font-size: 12px;
+      padding: 0;
+    }
+    .picker input {
+      width: 100%;
+      margin: 4px 0;
+      background: #11192b;
+      border-color: #655484;
+    }
+    .selection {
+      color: #d5bfff;
+      font-size: 13px;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .routeField {
+      position: relative;
+    }
+    #matches {
+      position: absolute;
+      top: 100%;
+      inset-inline: 0;
+      z-index: 5;
+      max-height: min(270px, var(--space, 270px));
+      overscroll-behavior: contain;
+      box-shadow: 0 16px 38px #0009, 0 0 0 1px #9c89ff35;
+      overflow: auto;
+      background: #0c1523;
+      border: 1px solid #445774;
+      border-radius: 8px;
+      padding: 4px;
+    }
+    #matches.above {
+      top: auto;
+      bottom: 100%;
+    }
+    #matches button {
+      width: 100%;
+      text-align: left;
+      padding: 5px 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      border: 0;
+      background: transparent;
+      flex-wrap: wrap;
+    }
+    #matches button:hover,
+    #matches button:focus {
+      background: #24374b;
+      outline-offset: -2px;
+    }
+    @media (max-width: 700px) {
+      .inspect:not([hidden]) {
+        grid-template-columns: 1fr;
+        padding: 5px;
+        gap: 0;
+      }
+      .trace {
+        border: 0;
+        border-top: 1px solid var(--line);
+      }
+    }
+    /* Keep the disclosure keyboard-accessible while extending its hit area across the row. */
+    .line:has(button.status) {
+      position: relative;
+      isolation: isolate;
+    }
+    .line button.status::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      cursor: pointer;
+    }
+    .line button.status:focus-visible::after {
+      outline: 2px solid var(--blue);
+      outline-offset: -2px;
+    }
+    .line button.link {
+      position: relative;
+      z-index: 1;
+    }
+    .line:has(button[aria-expanded="true"]) {
+      background: #172a36;
+      box-shadow: inset 3px 0 #4bc7bf;
+    }
+    .timing {
+      border-radius: 0 0 14px 14px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      padding: 11px 22px;
+      border-top: 1px solid #2a4356;
+      background: #0e1e2c;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .timing strong {
+      font:
+        600 15px ui-monospace,
+        monospace;
+      color: #d9eaff;
+      white-space: nowrap;
+    }
+    .timing .slow {
+      color: #ff9e8d;
+    }
+    .timing .fast {
+      color: #62e7d3;
+    }
+    .timing span {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+    .timing span + span {
+      padding-left: 15px;
+      border-left: 1px solid #314457;
+    }
+    @media (max-width: 700px) {
+      .timing {
+        gap: 8px;
+        padding: 10px;
+      }
+      .timing span {
+        flex-direction: column;
+        gap: 3px;
+      }
+      .timing span + span {
+        padding-left: 8px;
+      }
+      .timing strong {
+        font-size: 13px;
+      }
+    }
+    #shell {
+      margin: 0 auto;
+      max-width: 1400px;
+      border-radius: 0;
+      border: 0;
+      min-height: 100vh;
+    }
+    body {
+      background: #0b131f;
+    }
+    #shell {
+      max-width: none;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    main {
+      overflow-y: auto;
+      flex: 1;
+    }
+    header {
+      --app-region: drag;
+      min-height: 48px;
+      padding: 0 24px 0 16px;
+      background: linear-gradient(100deg, #0e1825 15%, #0b131f 55%, #10232c);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    header .identity {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: max(10px, var(--mygo-titlebar-height, 36px)) 0 10px;
+    }
+    header b {color: #e8f2fc; font-size: 15px}
+    header img {border-radius: 7px}
+    .batch {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      line-height: 20px;
+      color: #b4c9d6;
+      cursor: pointer;
+    }
+    .batch input {
+      width: 16px;
+      height: 16px;
+      min-height: 0;
+      padding: 0;
+      margin: 0;
+      accent-color: var(--blue);
+    }
+    article {
+      padding: 20px 26px;
+    }
+    #message {
+      background: #392d20;
+      color: #ffd695;
+      padding: 12px;
+      border-radius: 9px;
+      margin-bottom: 12px;
+      overflow-wrap: anywhere;
+    }
+    #tools button {
+      margin: 0;
+    }
+    .item {
+      padding: 9px 11px;
+    }
+    .item b {
+      font-size: 14px;
+    }
+    .line .grow small,
+    .selection,
+    .node,
+    .journey,
+    .trace,
+    dialog {
+      overflow-wrap: anywhere;
+    }
+    #tools {
+      margin-top: 13px;
+    }
+    .actions {
+      position: sticky;
+      bottom: 0;
+      background: #0b131ff7;
+      z-index: 2;
+      padding: 12px 0;
+    }
+
+    .inspect[hidden] {
+      display: none;
+    }
+    .route {
+      grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
+    }
+    aside {
+      padding-top: 21px;
+    }
+    .brand {
+      margin-bottom: 20px;
+    }
+    .gate {
+      max-width: 660px;
+      margin: 9vh auto 0;
+      padding: 28px;
+      background: #102030;
+      border-radius: 18px;
+      border: 1px solid #2c445a;
+    }
+    .gate p {
+      line-height: 1.8;
+      margin: 13px 0;
+      color: #c2d0e1;
+    }
+    dialog {
+      max-height: 85vh;
+      overflow: auto;
+    }
+    dialog input[type="checkbox"] {
+      display: inline-block;
+      width: auto;
+      vertical-align: middle;
+      margin: 0 10px 0 0;
+    }
+    select,
+    button,
+    input {
+      max-width: 100%;
+    }
+    #lookup {
+      flex: 1;
+      min-width: 130px;
+    }
+    #tools .link {
+      padding: 4px;
+    }
+    @media (max-width: 880px) {
+      aside {
+        display: contents;
+      }
+      nav#apps {
+        flex-wrap: wrap;
+      }
+      nav .item {
+        width: auto;
+      }
+      #tools button {
+        width: auto;
+      }
+    }
+    dialog:has(#locationForm) {
+      width: min(460px, 94vw);
+      padding: 24px 24px 18px;
+      background: #121f2e;
+      border-color: #32475d;
+      box-shadow: 0 24px 78px #0007;
+    }
+    #locationForm h2 { margin: 0; font-size: 18px; }
+    #locationForm p { margin: 4px 0 0; font-size: 13px; }
+    #locationForm .pin {
+      padding: 9px;
+      border-radius: 12px;
+      color: #69e6ce;
+      background: #163b40;
+    }
+    #locationForm label { margin: 0; font-size: 13px; }
+    .locationModes, .cityGrid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .locationModes {
+      background: #0a1420;
+      border-radius: 10px;
+      margin: 21px 0 16px;
+      padding: 4px;
+      gap: 4px;
+    }
+    .locationModes button { border: none; background: transparent; color: #a6b8cb; }
+    .locationModes button[aria-pressed="true"] {
+      color: #eff8ff;
+      background: #293c50;
+      box-shadow: 0 1px 4px #0004;
+    }
+    .cityGrid { grid-template-columns: repeat(4, 1fr); }
+    .cityGrid button { padding: 8px 4px; }
+    .cityGrid button[aria-pressed="true"] {
+      color: #75f3d9;
+      border-color: #4fcdb6;
+      background: #153b40;
+      font-weight: 600;
+    }
+    #locationForm [hidden], #locationError:empty { display: none; }
+    #locationForm .locationHint { margin-top: 12px; color: #a3b6ca; font-size: 12px; }
+    #locationForm input {
+      background: #0c1724;
+      min-width: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    #locationForm .coordinates { margin-top: 12px; }
+    .coordinates label { min-width: 0; flex: 1; }
+    .locationButtons {
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid #2b3d50;
+      justify-content: flex-end;
+    }
+    .locationButtons button { padding: 7px 16px; white-space: nowrap; }
+    #clearLocation { margin-right: auto; padding-inline: 0; color: #a6b8cb; }
+    #clearLocation:hover { color: #e4edf6; background: none; }
+    #version {
+      --app-region: no-drag;
+      font-size: 12px;
+      color: #a9c5d7;
+      background: #162639;
+      padding: 2px 9px;
+      min-height: 24px;
+      border: 1px solid #294056;
+      border-radius: 12px;
+    }
+    #version.available { color: #61f2d1; border-color: #297e72; }
+    #updates { width: min(540px, 92vw); padding: 24px; overflow: hidden; }
+    #updates[open] { display: flex; flex-direction: column; }
+    #updates h2, #updates p { margin: 0; }
+    #updateIcon { border-radius: 10px; }
+    #updates .muted { font-size: 13px; line-height: 1.7; }
+    #updates label { margin: 12px 0 2px; }
+    #updates #updateStatus { margin: 18px 0 12px; font-weight: 600; }
+    #releaseList { overflow: auto; padding-right: 6px; min-height: 48px; }
+    #releaseList section { padding: 12px 16px; background: #0c1a29; border-radius: 12px; }
+    #releaseList section + section { margin-top: 8px; }
+    #releaseList b { color: #68e7ce; }
+    #releaseList p { margin-top: 6px; color: #c5d4e2; white-space: pre-wrap; line-height: 1.8; }
+    #updates .updateButtons { margin-top: 18px; justify-content: flex-end; }
+  </style>
+  <div id="shell">
+    <header>
+      <div class="identity">
+        <img src="data:image/png;base64,ICON_DATA" alt="" width="26" height="26" />
+        <b>RouteCheck</b>
+        <button id="version" title="版本与更新" aria-haspopup="dialog" disabled>版本信息</button>
+      </div>
+      <span class="grow"></span><span>本地副本 · 不改运行线路</span>
+    </header>
+    <main>
+      <aside>
+        <div class="caption">应用配置　 /　 APPS</div>
+        <nav id="apps" style="display: contents"></nav>
+        <footer id="tools"></footer>
+        <div class="grow"></div>
+        <div class="asidefoot" id="connection"></div>
+      </aside>
+      <article>
+        <div id="message" role="status" hidden></div>
+        <div id="view"></div>
+      </article>
+    </main>
+  </div>
+  <dialog id="updates" aria-labelledby="updateTitle">
+    <div class="row">
+      <img id="updateIcon" alt="" width="40" height="40" />
+      <div><h2 id="updateTitle">版本与更新</h2><p id="runningVersion" class="muted"></p></div>
+    </div>
+    <p id="updateStatus" role="status"></p>
+    <div id="releaseList" tabindex="0" aria-label="更新记录"></div>
+    <label><input type="checkbox" id="checkOnLaunch">启动时检查新版本</label>
+    <p class="muted" id="updateHint"></p>
+    <div class="row updateButtons">
+      <button id="closeUpdates">关闭</button>
+      <button id="checkUpdates">检查更新</button>
+      <button id="installUpdate" class="primary" hidden>下载并安装</button>
+    </div>
+  </dialog>
+  <dialog id="modal"></dialog>
+  <script>
+    // Coordinates describe the city or country reference, never the server rack.
+    const places = {
+      KR: ["韩国", 127.8, 36.5, "国家参考"],
+      US: ["美国", -98.58, 39.83, "国家参考"],
+      SG: ["新加坡", 103.82, 1.35, "国家参考"],
+      TH: ["泰国", 100.99, 15.87, "国家参考"],
+      SEL: ["韩国首尔", 126.978, 37.5665, "城市参考"],
+      HK: ["香港", 114.17, 22.32, "城市参考"],
+      TW: ["台湾", 121, 23.7, "地区参考"],
+      JP: ["日本", 138, 36, "国家参考"],
+      CA: ["加拿大", -106, 56, "国家参考"],
+      FR: ["法国", 2, 46, "国家参考"],
+      GB: ["英国", -2, 54, "国家参考"],
+      AU: ["澳大利亚", 134, -25, "国家参考"],
+      DE: ["德国", 10.45, 51.17, "国家参考"],
+    };
+    const project = ([, lon, lat]) => [((lon + 385) % 360) * 2.5, (82 - lat) * 2.5];
+    const fields = ["出口地区", "出口 IP", "Check 耗时", "本地分流匹配", "本地 DNS 策略"];
+    const cities = [
+      ["北京", 116.4074, 39.9042], ["上海", 121.4737, 31.2304], ["杭州", 120.1551, 30.2741],
+      ["广州", 113.2644, 23.1291], ["深圳", 114.0579, 22.5431], ["成都", 104.0665, 30.5728],
+      ["香港", 114.1694, 22.3193], ["台北", 121.5654, 25.033], ["新加坡", 103.8198, 1.3521],
+      ["东京", 139.6917, 35.6895], ["首尔", 126.978, 37.5665], ["旧金山", -122.4194, 37.7749],
+    ];
+    let originPoint = null;
+    function editLocation() {
+      const p = originPoint;
+      let selected = cities.findIndex(([n, x, y]) => n === p?.Name && x === p.Lon && y === p.Lat);
+      modal.innerHTML = `<form id="locationForm">
+        <div class="row">
+          <svg class="pin" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/>
+          </svg>
+          <div><h2>本机位置</h2><p class="muted">仅用于地图起点，保存在这台 Mac 上。</p></div>
+        </div>
+        <div class="locationModes" role="group" aria-label="位置设置方式">
+          <button type="button" id="presetMode" aria-controls="presetPanel">常用城市</button>
+          <button type="button" id="customMode" aria-controls="customPanel">自定义坐标</button>
+        </div>
+        <div id="presetPanel">
+          <div class="cityGrid" role="group" aria-label="选择城市">${cities.map(([name], i) =>
+            `<button type="button" data-city="${i}">${name}</button>`).join("")}</div>
+          <p class="locationHint" id="cityHint" aria-live="polite"></p>
+        </div>
+        <div id="customPanel">
+          <label>位置名称<input id="placeName" required maxlength="24" placeholder="例如 杭州" value="${esc(p?.Name)}"></label>
+          <div class="row coordinates">
+            <label>经度<input id="lon" type="number" step="any" min="-180" max="180" required placeholder="120.1551" value="${p?.Lon ?? ""}"></label>
+            <label>纬度<input id="lat" type="number" step="any" min="-90" max="90" required placeholder="30.2741" value="${p?.Lat ?? ""}"></label>
+          </div>
+          <p class="locationHint">西经和南纬填负数。经度范围 ±180°，纬度范围 ±90°。</p>
+        </div>
+        <p class="bad" id="locationError" role="alert"></p>
+        <div class="row locationButtons">
+          <button type="button" class="link" id="clearLocation" ${p ? "" : "hidden"}>恢复示意点</button>
+          <button type="button" onclick="modal.close()">取消</button>
+          <button class="primary" id="saveLocation">保存位置</button>
+        </div></form>`;
+      const form = $("locationForm"), name = $("placeName"), lon = $("lon"), lat = $("lat");
+      const options = form.querySelectorAll("[data-city]");
+      function showMode(custom) {
+        $("presetMode").setAttribute("aria-pressed", String(!custom));
+        $("customMode").setAttribute("aria-pressed", String(custom));
+        $("presetPanel").hidden = custom;
+        $("customPanel").hidden = !custom;
+        for (const input of [name, lon, lat]) input.disabled = !custom;
+        $("saveLocation").disabled = !custom && selected < 0;
+        $("locationError").textContent = "";
+        options.forEach((b, i) => b.setAttribute("aria-pressed", String(i === selected)));
+        const city = cities[selected];
+        $("cityHint").textContent = city
+          ? `${city[0]} · 经度 ${city[1]}°　纬度 ${city[2]}°`
+          : "选择城市后，地图将以市中心为起点。";
+      }
+      $("presetMode").onclick = () => showMode(false);
+      $("customMode").onclick = () => showMode(true);
+      options.forEach((b, i) => {
+        b.onclick = () => {
+          selected = i;
+          [name.value, lon.value, lat.value] = cities[i];
+          showMode(false);
+        };
+      });
+      showMode(!!p && selected < 0);
+      async function save(point) {
+        form.inert = true;
+        modal.oncancel = (e) => e.preventDefault();
+        try {
+          if (point) await call("SetMapLocation", point);
+          else await call("ResetMapLocation");
+          originPoint = point;
+          modal.close();
+          render();
+        } catch (e) {
+          $("locationError").textContent = e.message || String(e);
+        } finally {
+          modal.oncancel = null;
+          form.inert = false;
+        }
+      }
+      $("clearLocation").onclick = () => save(null);
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        if (!$("presetPanel").hidden) {
+          if (selected < 0) return;
+          const [Name, Lon, Lat] = cities[selected];
+          save({ Name, Lon, Lat });
+        } else {
+          save({ Name: name.value.trim(), Lon: lon.valueAsNumber, Lat: lat.valueAsNumber });
+        }
+      };
+      modal.showModal();
+    }
+    // Natural Earth 1:110m, public domain.
+    function showRoute(preview) {
+      state().preview = preview;
+      render();
+    }
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    let flow, mapVisible = false;
+    function stopFlow() {
+      flow?.cancel();
+      flow = null;
+    }
+    function syncFlow() {
+      const path = $("routeCurve");
+      if (!path || !mapVisible || document.hidden || !document.hasFocus() || reducedMotion.matches ||
+          document.querySelector("dialog[open]")) {
+        stopFlow();
+        return;
+      }
+      if (flow) return;
+      // Sample the projected curve only when the map changes. Animate a separate layer, never the map.
+      const matrix = path.getCTM(), length = path.getTotalLength();
+      if (!matrix || !length) return;
+      const frames = Array.from({ length: 145 }, (_, i) => {
+        const point = path.getPointAtLength(length * i / 144).matrixTransform(matrix);
+        return {
+          transform: `translate3d(${point.x}px,${point.y}px,0)`,
+          opacity: Math.min(1, i / 6, (144 - i) / 6),
+          easing: "steps(1, end)",
+        };
+      });
+      flow = document.querySelector(".routeSignal").animate(frames, { duration: 6000, iterations: Infinity });
+    }
+    const mapVisibility = new IntersectionObserver(entries => {
+      const last = entries[entries.length - 1];
+      if (!last.target.isConnected) return;
+      mapVisible = last.isIntersecting;
+      syncFlow();
+    });
+    const mapSize = new ResizeObserver(() => { stopFlow(); syncFlow(); });
+    window.addEventListener("focus", syncFlow);
+    window.addEventListener("blur", stopFlow);
+    document.addEventListener("visibilitychange", syncFlow);
+    reducedMotion.addEventListener("change", syncFlow);
+    const dialogs = new MutationObserver(syncFlow);
+    document.querySelectorAll("dialog").forEach(d => dialogs.observe(d, { attributeFilter: ["open"] }));
+    function mapView(s) {
+      const n = s.preview ? s.to : s.live,
+        node = findNode(n);
+      const hops = (node?.Regions || []).map((c, i) =>
+          c === "KR" && /SEOUL|首尔/i.test(node.Hops[i]) ? "SEL" : c,
+        ),
+        color = s.preview ? "#c6a4ff" : "#52f4d3";
+      const known = hops.length && !node.Problem && hops.every((c) => places[c]);
+      const [ox, oy] = originPoint ? project([null, originPoint.Lon, originPoint.Lat]) : [520, 190];
+      const top = Math.min(0, oy - 32), bottom = Math.max(240, oy + (originPoint ? 68 : 32));
+      const deviceX = Math.max(27, Math.min(873, ox));
+      const deviceY = originPoint ? oy + 42 : oy;
+      let curve = `M${ox} ${oy}`, x = ox, y = oy;
+      const pins = (known ? hops : [])
+        .map((code, i) => {
+          const place = places[code],
+            [a, b] = project(place);
+          const midX = (x + a) / 2, controlY = i ? -32 : Math.max(top + 4, Math.min(b, y) - 46);
+          curve += ` Q${midX} ${controlY} ${a} ${b}`;
+          // At t=0.5 the tangent of a quadratic Bézier is parallel to its chord.
+          const arrow = Math.hypot(a - x, b - y) < 72 ? "" :
+            `<path d="M-5 -5L2 0L-5 5" transform="translate(${midX} ${(y + 2 * controlY + b) / 4}) rotate(${Math.atan2(b - y, a - x) * 180 / Math.PI})" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+          x = a;
+          y = b;
+          const labelRight = a < 155 || (a < 740 && ox <= a && a - ox < 180 && Math.abs(oy - b) < 70);
+          const title = place[0] + (i < hops.length - 1 ? " · 中转" : " · 出口");
+          return `${arrow}<g transform="translate(${a} ${b})" stroke="${color}"><title>${place[0]} · ${place[3]} · ${place[2]}°, ${place[1]}°</title><circle r="18" fill="none" opacity=".34"/><circle r="11" fill="${color}" fill-opacity=".22"/><circle r="4" fill="${color}"/>
+  <g transform="translate(${labelRight ? 21 : -155} -16)"><rect width="134" height="32" rx="7" fill="#081622" stroke-opacity=".6"/><text x="67" y="21" text-anchor="middle" fill="${color}" stroke="none" font-size="15" font-weight="600">${title}</text></g></g>`;
+        })
+        .join("");
+      return `<div class="geoBar"><button class="${s.preview ? "" : "chosen"}" aria-pressed="${!s.preview}" onclick="showRoute(false)">当前路径</button><button class="${s.preview ? "candidate" : ""}" aria-pressed="${s.preview}" onclick="showRoute(true)" ${s.to ? "" : "disabled"}>候选路径</button><button id="origin" onclick="editLocation()" title="设置本机位置">⌖ 本机 · ${esc(originPoint?.Name || "设置位置")}</button><small>${known ? "按节点名称推断 · 非机房定位" : "位置未知 · 仅展示配置路径"}</small></div>
+ <div class="routeMap" ${known ? "" : "hidden"}><svg class="ocean" viewBox="${Math.min(0, ox - 10)} ${top} ${900 + Math.max(0, 10 - ox, ox - 890)} ${bottom - top}" aria-hidden="true">
+ <path stroke="#448898" stroke-opacity=".68" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-dasharray=".1 3.9" d="M736 0h64.1M112 4h12.1M180 4h4.1M292 4h16.1M724 4h16.1M760 4h24.1M92 8h20.1M308 8h0.1M316 8h8.1M684 8h0.1M704 8h4.1M716 8h0.1M728 8h12.1M748 8h24.1M100 12h4.1M320 12h4.1M664 12h4.1M744 12h16.1M208 16h12.1M288 16h56.1M408 16h16.1M672 16h12.1M692 16h4.1M708 16h8.1M732 16h8.1M752 16h8.1M200 20h4.1M280 20h56.1M652 20h16.1M728 20h4.1M196 24h4.1M236 24h8.1M268 24h116.1M412 24h16.1M652 24h8.1M668 24h20.1M696 24h0.1M708 24h20.1M740 24h20.1M768 24h0.1M124 28h12.1M200 28h4.1M232 28h228.1M564 28h16.1M668 28h32.1M724 28h4.1M740 28h44.1M108 32h40.1M216 32h8.1M236 32h4.1M248 32h232.1M492 32h16.1M556 32h60.1M624 32h40.1M676 32h28.1M716 32h4.1M728 32h8.1M752 32h4.1M772 32h20.1M100 36h64.1M176 36h0.1M184 36h60.1M252 36h268.1M552 36h188.1M748 36h8.1M772 36h0.1M784 36h16.1M4 40h4.1M16 40h8.1M96 40h52.1M168 40h368.1M548 40h196.1M780 40h12.1M800 40h4.1M12 44h12.1M92 44h20.1M124 44h24.1M156 44h348.1M528 44h0.1M560 44h180.1M748 44h8.1M768 44h4.1M780 44h16.1M80 48h24.1M116 48h392.1M552 48h180.1M756 48h0.1M788 48h4.1M800 48h0.1M76 52h28.1M120 52h332.1M464 52h0.1M472 52h20.1M552 52h172.1M768 52h12.1M76 56h32.1M136 56h312.1M468 56h0.1M560 56h16.1M584 56h0.1M616 56h108.1M772 56h16.1M800 56h0.1M52 60h0.1M92 60h12.1M124 60h288.1M460 60h4.1M572 60h0.1M628 60h100.1M772 60h32.1M52 64h0.1M84 64h4.1M96 64h4.1M116 64h288.1M452 64h16.1M564 64h0.1M632 64h108.1M772 64h36.1M44 68h0.1M52 68h4.1M84 68h0.1M116 68h284.1M452 68h12.1M552 68h0.1M640 68h116.1M768 68h48.1M40 72h4.1M52 72h8.1M76 72h336.1M420 72h0.1M456 72h4.1M632 72h0.1M640 72h116.1M768 72h52.1M52 76h12.1M72 76h340.1M420 76h0.1M456 76h0.1M644 76h116.1M768 76h52.1M68 80h344.1M420 80h0.1M644 80h148.1M820 80h0.1M52 84h360.1M660 84h140.1M816 84h12.1M60 88h92.1M160 88h28.1M196 88h212.1M420 88h0.1M656 88h144.1M828 88h0.1M60 92h32.1M100 92h36.1M148 92h32.1M192 92h212.1M656 92h140.1M804 92h4.1M44 96h0.1M60 96h20.1M92 96h4.1M104 96h28.1M164 96h16.1M192 96h208.1M420 96h4.1M656 96h128.1M40 100h28.1M92 100h8.1M112 100h20.1M148 100h0.1M168 100h12.1M200 100h184.1M652 100h132.1M44 104h16.1M84 104h0.1M100 104h20.1M128 104h60.1M196 104h164.1M368 104h16.1M416 104h0.1M652 104h124.1M40 108h20.1M104 108h0.1M116 108h4.1M132 108h52.1M200 108h156.1M376 108h4.1M412 108h4.1M656 108h116.1M44 112h12.1M88 112h0.1M100 112h0.1M132 112h56.1M200 112h168.1M380 112h4.1M408 112h4.1M660 112h108.1M48 116h0.1M60 116h28.1M156 116h204.1M380 116h4.1M400 116h12.1M660 116h112.1M48 120h40.1M152 120h208.1M392 120h0.1M668 120h96.1M40 124h56.1M116 124h4.1M152 124h212.1M672 124h88.1M40 128h64.1M116 128h248.1M672 128h0.1M680 128h76.1M40 132h100.1M148 132h32.1M192 132h172.1M676 132h0.1M684 132h40.1M736 132h0.1M756 132h4.1M32 136h112.1M152 136h32.1M196 136h168.1M676 136h4.1M688 136h28.1M756 136h4.1M28 140h120.1M156 140h28.1M208 140h152.1M684 140h0.1M692 140h24.1M760 140h0.1M28 144h120.1M160 144h28.1M200 144h4.1M232 144h124.1M684 144h0.1M696 144h20.1M768 144h0.1M24 148h128.1M160 148h48.1M236 148h116.1M364 148h0.1M700 148h16.1M756 148h4.1M20 152h132.1M164 152h44.1M240 152h0.1M248 152h28.1M296 152h32.1M700 152h16.1M740 152h4.1M768 152h4.1M24 156h128.1M168 156h36.1M248 156h24.1M300 156h24.1M336 156h0.1M700 156h20.1M736 156h4.1M780 156h4.1M24 160h132.1M168 160h32.1M248 160h20.1M300 160h28.1M364 160h4.1M708 160h32.1M768 160h0.1M784 160h0.1M796 160h0.1M24 164h136.1M172 164h20.1M248 164h16.1M300 164h0.1M308 164h20.1M364 164h4.1M716 164h24.1M20 168h144.1M172 168h12.1M252 168h8.1M308 168h24.1M364 168h0.1M732 168h20.1M24 172h152.1M252 172h8.1M312 172h20.1M364 172h0.1M372 172h0.1M744 172h8.1M24 176h144.1M188 176h0.1M252 176h8.1M320 176h12.1M368 176h0.1M376 176h0.1M748 176h4.1M784 176h4.1M28 180h160.1M256 180h4.1M328 180h0.1M360 180h0.1M752 180h0.1M776 180h4.1M788 180h16.1M32 184h156.1M256 184h0.1M264 184h0.1M308 184h4.1M376 184h0.1M756 184h4.1M768 184h44.1M36 188h148.1M264 188h0.1M312 188h0.1M772 188h44.1M40 192h20.1M76 192h104.1M304 192h0.1M316 192h4.1M352 192h8.1M772 192h56.1M88 196h92.1M308 196h0.1M316 196h4.1M348 196h8.1M772 196h60.1M88 200h88.1M312 200h8.1M344 200h12.1M768 200h68.1M88 204h80.1M312 204h8.1M336 204h20.1M364 204h0.1M372 204h0.1M384 204h0.1M764 204h72.1M88 208h76.1M316 208h4.1M340 208h12.1M364 208h4.1M392 208h4.1M764 208h80.1M88 212h72.1M316 212h8.1M340 212h12.1M360 212h0.1M396 212h0.1M404 212h12.1M440 212h0.1M764 212h92.1M92 216h68.1M320 216h4.1M368 216h0.1M404 216h20.1M760 216h108.1M96 220h60.1M328 220h0.1M412 220h16.1M436 220h0.1M760 220h112.1M96 224h64.1M332 224h12.1M408 224h20.1M764 224h108.1M96 228h64.1M376 228h0.1M432 228h0.1M768 228h104.1M100 232h60.1M468 232h0.1M768 232h100.1M96 236h64.1M392 236h12.1M420 236h0.1M772 236h92.1M96 240h64.1M184 240h0.1M380 240h0.1M388 240h12.1M420 240h0.1M772 240h92.1M96 244h64.1M180 244h8.1M376 244h24.1M420 244h4.1M480 244h0.1M776 244h88.1M92 248h64.1M176 248h8.1M372 248h36.1M416 248h8.1M784 248h80.1M96 252h56.1M176 252h8.1M368 252h60.1M788 252h72.1M96 256h52.1M176 256h4.1M360 256h72.1M788 256h72.1M100 260h48.1M172 260h8.1M352 260h84.1M788 260h68.1M100 264h48.1M172 264h8.1M348 264h92.1M788 264h60.1M100 268h44.1M176 268h0.1M348 268h96.1M788 268h52.1M104 272h40.1M348 272h96.1M788 272h52.1M104 276h36.1M352 276h92.1M788 276h52.1M108 280h28.1M352 280h92.1M788 280h48.1M108 284h28.1M352 284h32.1M392 284h52.1M784 284h48.1M112 288h16.1M352 288h20.1M400 288h40.1M784 288h44.1M112 292h0.1M356 292h0.1M412 292h24.1M784 292h32.1M824 292h0.1M412 296h24.1M784 296h36.1M416 300h16.1M500 300h8.1M780 300h36.1M500 304h4.1M780 304h24.1M428 308h4.1M500 308h0.1M780 308h16.1M428 312h4.1M492 312h0.1M784 312h16.1M484 316h4.1M780 316h16.1M480 320h8.1M776 320h16.1M776 324h20.1M236 328h0.1M776 328h16.1M776 332h12.1M776 336h12.1M780 340h12.1M792 344h0.1M784 380h4.1M776 384h12.1M844 400h4.1M560 404h0.1M836 404h16.1"/>
+ <path d="${curve}" stroke="${color}" fill="none" stroke-width="7" opacity=".12"/><path id="routeCurve" d="${curve}" stroke="${color}" fill="none" stroke-width="2" stroke-dasharray="${s.preview ? "6 5" : "none"}"/>
+ ${pins}
+ ${originPoint ? `<path d="M${ox} ${oy} L${deviceX} ${deviceY}" stroke="#c4f7ff" stroke-dasharray="3 3"/><circle cx="${ox}" cy="${oy}" r="5" fill="#091622" stroke="#c4f7ff" stroke-width="2"/>` : ""}
+ <g id="device" transform="translate(${deviceX} ${deviceY})" stroke="#c4f7ff"><circle r="22" fill="#0a2030"/><rect x="-11" y="-8" width="22" height="14" rx="2" fill="none" stroke-width="1.5"/><path d="M-14 9H14" stroke-width="2"/></g>
+ ${originPoint ? "" : '<text x="520" y="231" text-anchor="middle" fill="#d5f8ff" font-size="14">本机 · 示意</text>'}</svg><span class="routeSignal" style="color:${color}" aria-hidden="true"></span></div>
+ <div class="journey ${s.preview ? "preview" : ""}">${s.preview ? "候选" : "当前"}　<b>本机${originPoint ? "（" + esc(originPoint.Name) + "）" : ""} → ${esc(chain(n))} → ${names[idx]}</b>${node?.Hops?.length > 1 ? "　·　" + esc(node.Hops.join(" → ")) : ""}</div>`;
+    }
+    function detail(j) {
+      const buttons = [...document.querySelectorAll("button.status")];
+      const expand =
+        j === undefined
+          ? buttons.some((b) => b.getAttribute("aria-expanded") === "false")
+          : $("details" + j).hidden;
+      for (const b of buttons) {
+        const id = b.getAttribute("aria-controls");
+        if (j !== undefined && id !== "details" + j) continue;
+        $(id).hidden = !expand;
+        b.setAttribute("aria-expanded", String(expand));
+      }
+      const full = buttons.every((b) => b.getAttribute("aria-expanded") === "true");
+      $("toggleText").textContent = full ? "全部收起" : "全部展开";
+      document.querySelector(".report").setAttribute("aria-expanded", String(full));
+    }
+    function closeRoutes() {
+      $("matches").hidden = true;
+      $("route").setAttribute("aria-expanded", "false");
+    }
+    function positionRoutes() {
+      const list = $("matches");
+      if (!list || list.hidden) return;
+      const rect = $("route").getBoundingClientRect();
+      const above = rect.top - document.querySelector("header").getBoundingClientRect().bottom - 12;
+      const below = innerHeight - rect.bottom - 12;
+      const up = below < 210 && above > below;
+      list.classList.toggle("above", up);
+      list.style.setProperty("--space", Math.max(48, up ? above : below) + "px");
+    }
+    window.addEventListener("resize", positionRoutes);
+    document.querySelector("main").addEventListener("scroll", positionRoutes);
+    document.addEventListener("focusin", (e) => {
+      if ($("matches") && !e.target.closest(".routeField")) closeRoutes();
+    });
+    function searchKey(e) {
+      if (e.isComposing) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeRoutes();
+      }
+      if (e.key === "ArrowDown" || e.key === "Enter") {
+        e.preventDefault();
+        searchRoutes();
+        const first = $("matches").querySelector("button");
+        if (e.key === "Enter") first?.click();
+        else first?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", (e) => {
+      if ($("matches") && !e.target.closest(".routeField")) closeRoutes();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (!e.target.closest("#matches")) return;
+      if (e.key === "Escape") {
+        $("route").focus();
+        closeRoutes();
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const next = e.key === "ArrowDown" ? e.target.nextElementSibling : e.target.previousElementSibling;
+        if (next) next.focus();
+        else if (e.key === "ArrowUp") $("route").focus();
+      }
+    });
+    function edit(j) {
+      if (j < 0 && state().rows.length >= 32) return;
+      const s = state(),
+        r = s.rows[j] || [1, ""];
+      modal.innerHTML = `<form id="editor"><h2>${j < 0 ? "添加" : "编辑"}通过条件</h2><p class="muted">${names[idx]} · 修改后需要重新检查。所有条件必须同时满足。</p><label>检查字段<select id="field">${fields.map((x, k) => '<option value="' + k + '" ' + (k === r[0] ? "selected" : "") + ">" + x + "</option>").join("")}</select></label><div id="value"></div><p id="error" class="bad" role="alert"></p><div class="actions"><span class="grow"></span><button type="button" onclick="modal.close()">取消</button><button class="primary">保存条件</button></div></form>`;
+      function input() {
+        const k = +$("field").value;
+        $("value").innerHTML =
+          "<label>" +
+          ["期望地区", "期望 IPv4 地址", "最长耗时（毫秒）", "本地匹配域名", "本地 DNS 策略域名"][k] +
+          '<input id="expected" required maxlength="253"></label><small>' +
+          [
+            "填两位地区码或「自动」跟随线路",
+            "填写公网 IPv4，每段数字不能有前导零",
+            "通过条件与请求超时上限分开判断",
+            "静态匹配，不发送请求",
+            "仅比对本地策略，不查询 DNS",
+          ][k] +
+          "</small>";
+        $("expected").value = k === r[0] ? r[1] : ["自动", "", "1500", targets[idx], targets[idx]][k];
+        $("error").textContent = "";
+      }
+      $("field").onchange = input;
+      input();
+      $("editor").onsubmit = async (e) => {
+        e.preventDefault();
+        const k = +$("field").value;
+        let v = $("expected").value.trim();
+        v = k === 0 ? v.toUpperCase() : v.toLowerCase();
+        const form = e.currentTarget, input = $("expected"), field = $("field");
+        if (field.disabled) return;
+        field.disabled = input.disabled = true;
+        try {
+          await call("ValidateCondition", { Field: fields[k], Value: v });
+        } catch (err) {
+          if (form.isConnected) $("error").textContent = err.message || String(err);
+          return;
+        } finally {
+          field.disabled = input.disabled = false;
+        }
+        if (!modal.open || !form.isConnected || s !== state()) return;
+        if (s.rows.some(([a, b], i) => i !== j && a === k && v === b)) {
+          $("error").textContent = "已存在相同条件";
+          return;
+        }
+        invalidate(s);
+        s.rows[j < 0 ? s.rows.length : j] = [k, v];
+        modal.close();
+        render();
+      };
+      modal.showModal();
+    }
+    const $ = (id) => document.getElementById(id),
+      modal = $("modal");
+    const names = [
+      "Claude",
+      "Codex CLI",
+      "Codex 桌面",
+      "AGY CLI",
+      "AGY 桌面",
+      "YouTube / X",
+      "GitHub",
+      "Gemini 网页",
+      "百度 / QQ",
+    ];
+    const targets = [
+      "api.anthropic.com",
+      "chatgpt.com",
+      "chatgpt.com",
+      "daily-cloudcode-pa.googleapis.com",
+      "daily-cloudcode-pa.googleapis.com",
+      "youtube.com",
+      "github.com",
+      "gemini.google.com",
+      "baidu.com",
+    ];
+    const esc = (x) =>
+      String(x ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    const call = (name, ...args) => mygo.call("Service." + name, ...args);
+    let idx = 0,
+      snapshot = null,
+      all = [],
+      saved = [],
+      undo = false,
+      busy = false,
+      generation = 0;
+    const state = () => all[idx];
+    const findNode = (name) => snapshot?.Nodes?.find((n) => n.Name === name);
+    const defaults = (i) => [
+      [0, "自动"],
+      [2, "1500"],
+      [3, targets[i]],
+      ...(i === 0 ? [[4, targets[i]]] : []),
+    ];
+    const plan = (s) => ({
+      App: s.app,
+      Target: s.to,
+      Conditions: s.rows.map(([k, v]) => ({ Field: fields[k], Value: v })),
+    });
+    const rows = (p) => p.Conditions.map((c) => [fields.indexOf(c.Field), c.Value]);
+    function chain(name) {
+      const node = findNode(name);
+      if (!node) return name || "路径未知";
+      if (node.Problem) return node.Problem;
+      return node.Hops.map(
+        (h, i) =>
+          (/SEOUL|首尔/i.test(h) && node.Regions[i] === "KR"
+            ? "韩国首尔"
+            : places[node.Regions[i]]?.[0] || h) + (i === node.Hops.length - 1 ? "出口" : "中转"),
+      ).join(" → ");
+    }
+    function message(x = "") {
+      $("message").textContent = String(x?.message || x);
+      $("message").hidden = !x;
+    }
+    function initialDraft(app, i) {
+      const live = snapshot.Current[app],
+        p = saved.find((p) => p.App === app);
+      return { app, live, to: p?.Target || live, rows: p ? rows(p) : defaults(i), preview: !!p };
+    }
+    async function task(fn) {
+      if (busy) return;
+      const id = ++generation;
+      busy = true;
+      message();
+      render();
+      try {
+        await fn(id);
+      } catch (e) {
+        if (id === generation) message(e);
+      } finally {
+        if (id === generation) {
+          busy = false;
+          render();
+        }
+      }
+    }
+    function authorize() {
+      task(async (id) => {
+        const data = await call("Authorize");
+        if (id !== generation) return;
+        const location = await call("MapLocation").catch((e) => {
+          if (id === generation) message(e);
+          return null;
+        });
+        if (id !== generation) return;
+        originPoint = location;
+        snapshot = data.Snapshot;
+        saved = data.Saved || [];
+        undo = data.CanUndo;
+        all = names.map(initialDraft);
+      });
+    }
+    async function revoke() {
+      generation++;
+      busy = false;
+      snapshot = null;
+      all = [];
+      saved = [];
+      undo = false;
+      modal.close();
+      message();
+      render();
+      await call("Revoke");
+    }
+    let pendingInvalidation = Promise.resolve();
+    function invalidate(s) {
+      s.report = null;
+      s.applied = false;
+      pendingInvalidation = Promise.all([pendingInvalidation, call("Invalidate", s.app)]).then(() => {}, message);
+    }
+    function pick(i) {
+      if (busy) return;
+      const s = state();
+      invalidate(s);
+      s.to = snapshot.Nodes[i].Name;
+      s.preview = true;
+      message();
+      render();
+    }
+    function searchRoutes() {
+      const list = $("matches"),
+        q = $("route").value.trim().toLowerCase();
+      list.hidden = false;
+      $("route").setAttribute("aria-expanded", "true");
+      positionRoutes();
+      list.innerHTML =
+        (snapshot.Nodes || [])
+          .map((n, i) => {
+            if (
+              ![n.Name, chain(n.Name), ...(n.Hops || []), ...(n.Regions || [])]
+                .join(" ")
+                .toLowerCase()
+                .includes(q)
+            )
+              return "";
+            return `<button onclick="pick(${i})" class="${n.Name === state().to ? "chosen" : ""}">${esc(n.Name)}<small>${esc(chain(n.Name))}</small></button>`;
+          })
+          .join("") || "<small>没有匹配的线路</small>";
+    }
+    function resetDraft() {
+      const s = state();
+      invalidate(s);
+      all[idx] = initialDraft(s.app, idx);
+      message();
+      render();
+    }
+    function removeRow(i) {
+      const s = state();
+      invalidate(s);
+      s.rows.splice(i, 1);
+      render();
+    }
+    function restore() {
+      const s = state();
+      invalidate(s);
+      s.rows = defaults(idx);
+      render();
+    }
+    function selectApp(i) {
+      if (!busy) {
+        idx = i;
+        message();
+        render();
+      }
+    }
+    function present(title, content) {
+      modal.innerHTML = `<div class="row"><h2 class="grow">${esc(title)}</h2><button onclick="modal.close()">关闭</button></div>${content}`;
+      modal.showModal();
+      modal.scrollTop = 0;
+    }
+    function check() {
+      const s = state();
+      task(async (id) => {
+        const diff = await call("Preview", plan(s));
+        if (id !== generation) return;
+        present(
+          "检查前预览",
+          `<p>${s.app}　${esc(s.live)} → ${esc(s.to)}</p>
+ <p>${esc(chain(s.to))}</p><p>仅在隔离内核中连接候选路径，并向以下 Check 地址发送 HTTPS 请求。服务会收到候选出口 IP。</p>
+ <p class="muted">ip-check-origin.leeguoo.com/cdn-cgi/trace<br>ip-check.leeguoo.com/</p>
+ <p>不访问业务域名，不切换系统线路。</p>${diffView(diff)}
+ <button class="primary" onclick="run()">允许本次 Check</button>`,
+        );
+      });
+    }
+    function diffView(diff) {
+      return `<details open><summary>副本规则变更 · ${diff?.length || 0} 条</summary><p class="muted">${(diff || []).map(esc).join("<br>") || "无规则变更，仅核对条件"}</p></details>`;
+    }
+    function run() {
+      modal.close();
+      const s = state();
+      s.included = true;
+      s.report = null;
+      s.applied = false;
+      task(async (id) => {
+        await pendingInvalidation;
+        if (id !== generation) return;
+        const result = await call("Check", plan(s));
+        if (id !== generation) return;
+        s.report = result;
+        s.until = Date.now() + 119000;
+        setTimeout(() => {
+          if (s.report === result && !s.applied) {
+            result.Receipt = "";
+            if (!busy) render();
+          }
+        }, 119000);
+      });
+    }
+    const passed = (s) => !!s.report?.Pass && !!s.report.Receipt && s.until > Date.now() && !s.applied;
+    function review() {
+      const batch = all.filter((s) => s.included);
+      if (!batch.length || !batch.every(passed)) return message("所选应用必须逐一通过检查");
+      present(
+        "确认应用到个人副本？",
+        batch
+          .map(
+            (s) => `<p><b>${s.app}</b>　${esc(s.live)} → ${esc(s.to)}</p>
+ <p>${s.rows.map(([k, v]) => fields[k] + " · " + esc(v)).join("<br>")}</p>${diffView(s.report.Changes)}`,
+          )
+          .join("") +
+          '<p>将再次执行同一组 Check。复查成功后仅保存本机个人 YAML，不改动代理客户端。</p><button id="commitCopy" class="primary">确认并复查</button>',
+      );
+      $("commitCopy").onclick = () => {
+        modal.close();
+        task(async (id) => {
+          const requests = batch.map((s) => ({ Plan: plan(s), Receipt: s.report?.Receipt || "" }));
+          for (const s of batch) s.report.Receipt = "";
+          const next = await call("Apply", requests);
+          if (id !== generation) return;
+          if (JSON.stringify(next) !== JSON.stringify(saved)) undo = true;
+          saved = next;
+          for (const s of all) {
+            if (s.report) s.report.Receipt = "";
+            s.included = false;
+          }
+          for (const s of batch) s.applied = true;
+          message("已保存个人副本，运行线路保持不变。");
+        });
+      };
+    }
+    function undoCopy() {
+      task(async (id) => {
+        const old = await call("Undo");
+        if (id === generation) {
+          const previous = saved;
+          saved = old || [];
+          undo = false;
+          all = all.map((s, i) => {
+            const prior = previous.find((p) => p.App === s.app);
+            const restored = saved.find((p) => p.App === s.app);
+            if (prior && JSON.stringify(prior) !== JSON.stringify(restored) &&
+                s.to === prior.Target && JSON.stringify(s.rows) === JSON.stringify(rows(prior))) {
+              return initialDraft(s.app, i);
+            }
+            if (s.report) s.report.Receipt = "";
+            return s;
+          });
+          message("已恢复上一份个人配置");
+        }
+      });
+    }
+    function exportFile() {
+      present(
+        "导出个人 YAML",
+        all
+          .map(
+            (s, i) =>
+              `<label><input type="checkbox" value="${i}" ${i === idx ? "checked" : ""}>${s.app} · ${esc(s.to || "缺少节点")}</label>`,
+          )
+          .join("") +
+          '<p class="muted">导出所选草稿，不含代理凭据、授权或检查结果。</p><button class="primary" id="saveFile">选择位置</button>',
+      );
+      $("saveFile").onclick = () => {
+        const list = [...modal.querySelectorAll("input:checked")].map((x) => plan(all[+x.value]));
+        if (!list.length) return;
+        modal.close();
+        task(async () => {
+          if (await call("Export", list)) message("个人 YAML 已导出");
+        });
+      };
+    }
+    function importFile() {
+      task(async (id) => {
+        const plans = await call("Import");
+        if (!plans?.length || id !== generation) return;
+        present(
+          "导入到草稿",
+          plans
+            .map(
+              (p) =>
+                `<p>${esc(p.App)}　${esc(all[names.indexOf(p.App)].to)} → ${esc(p.Target)}　${findNode(p.Target) ? "" : "缺失，需重新绑定"}<br>${p.Conditions.length} 项条件</p>`,
+            )
+            .join("") +
+            '<p>替换上述应用的草稿，保留其余设置。需要逐项检查。</p><button class="primary" id="loadFile">导入草稿</button>',
+        );
+        $("loadFile").onclick = () => {
+          for (const p of plans) {
+            const s = all[names.indexOf(p.App)];
+            invalidate(s);
+            s.to = p.Target;
+            s.rows = rows(p);
+            s.preview = true;
+            s.included = true;
+          }
+          idx = names.indexOf(plans[0].App);
+          modal.close();
+          render();
+        };
+      });
+    }
+    async function lookup(observed = false) {
+      const out = $("prediction");
+      try {
+        out.textContent = await call(
+          observed ? "Observe" : "Lookup",
+          names[idx],
+          $("lookup").value.trim().toLowerCase(),
+        );
+      } catch (e) {
+        out.textContent = String(e);
+      }
+    }
+    function row(s, j) {
+      const f = s.report?.Items[j + 1],
+        base = j === -1;
+      const [k, v] = base ? [-1, ""] : s.rows[j];
+      const title = base ? "基础检查" : fields[k],
+        text = base ? "配置有效 · 隔离 Check · 最终出口" : k === 2 ? "≤ " + v + " ms" : v;
+      const status = f ? (f.Pass ? "通过" : f.Got === "未完成" ? "未完成" : "未通过") : "待检查";
+      const actions = base
+        ? '<small style="width:91px;text-align:center">始终必检</small>'
+        : `<div><button class="link" onclick="edit(${j})">编辑</button><button class="link del" onclick="removeRow(${j})">删除</button></div>`;
+      const button = f
+        ? `<button class="status ${f.Pass ? "ok" : "bad"}" aria-expanded="false" aria-controls="details${j}" aria-label="${title} · ${status}" onclick="detail(${j})">${status} <span>⌄</span></button>`
+        : '<small class="status">待检查</small>';
+      const info = f
+        ? `<div class="inspect" hidden id="details${j}"><div class="evidence"><b>${title}</b><p>期望　${esc(f.Want)}</p><p>结果　${esc(f.Got || "无")}</p><p>${esc(f.Reason)}</p><small>${k >= 3 ? "本地静态匹配" : "固定 Check 地址 · HTTPS"}</small></div><div class="trace"><small>候选路径</small>${esc(chain(s.to))}<small>出口</small>${esc(s.report.Measure.Country)} ${esc(s.report.Measure.IP || "尚未获得")}<small>节点顺序来自配置，Check 仅观测最终出口。</small></div></div>`
+        : "";
+      return `<div class="line"><span class="symbol">${base ? "◇" : ["◎", "⌖", "◷", "⇄", "≋"][k]}</span><div class="grow"><b>${title}</b><small>${esc(text)}</small></div>${button}${actions}</div>${info}`;
+    }
+    function render() {
+      stopFlow();
+      mapVisible = false;
+      mapVisibility.disconnect();
+      mapSize.disconnect();
+      $("version").disabled = busy || !versionInfo;
+      const lock = busy ? "disabled" : "";
+      $("apps").innerHTML = names
+        .map(
+          (n, i) =>
+            `<button ${lock} class="item ${idx === i ? "active" : ""}" onclick="selectApp(${i})"><span class="icon i${i < 3 ? 1 : 2}">${["✳", ">_", "◫", "Λ", "Λ", "▷", "⑂", "✦", "◎"][i]}</span><span><b>${n}</b><small>${esc(all[i]?.to || targets[i])}</small></span>${all[i]?.included ? "✓" : ""}</button>`,
+        )
+        .join("");
+      $("tools").innerHTML = snapshot
+        ? `<button ${lock} onclick="importFile()">导入 YAML</button><button ${lock} onclick="exportFile()">导出所选</button><button onclick="undoCopy()" ${undo && !busy ? "" : "disabled"}>撤销副本变更</button><button ${lock} onclick="refreshData()">刷新并重载副本</button><button class="link" onclick="revoke()">撤销读取授权</button>`
+        : "";
+      $("connection").innerHTML = snapshot
+        ? `本机代理 · ${esc(snapshot.Mode)}<p class="muted">TUN ${snapshot.Tun ? "开启" : "关闭"} · ${snapshot.At}</p>`
+        : "本机代理 · 未授权";
+      if (!snapshot) {
+        $("view").inert = false;
+        $("view").innerHTML =
+          `<div class="gate"><span class="pill">RouteCheck　 /　 本机授权</span><h1>从本机导入线路</h1><p>允许本次会话只读访问本机的生成配置和 Mihomo 接口，用于解析节点、中转、分流和 DNS。仅在点击「已有连接」时读取活动连接元数据。不会修改系统代理、订阅或正在使用的线路。</p><p>选择候选线路只生成草稿。单独确认 Check 后，才会在隔离内核使用所选节点的连接参数。不会向 Claude、Codex 或 AGY 发送业务请求。</p><p>个人配置保存在本机，退出应用或手动撤销后停止读取。</p><button ${lock} class="primary" onclick="authorize()">${busy ? "读取中…" : "允许本次只读导入"}</button> <button onclick="revoke()">暂不允许</button></div>`;
+        return;
+      }
+      const s = state(),
+        r = s.report,
+        m = r?.Measure,
+        node = findNode(s.to),
+        selected = all.filter((x) => x.included);
+      const valid = node && !node.Problem && s.rows.length > 0 && snapshot.Mode === "rule";
+      const note = busy
+        ? "正在处理，请稍候…"
+        : snapshot.Mode !== "rule"
+          ? "仅支持规则模式"
+          : !s.rows.length
+            ? "请至少添加一个条件"
+            : s.applied
+              ? "已保存个人副本"
+              : r?.Pass
+                ? passed(s)
+                  ? "全部通过，请确认"
+                  : "检查已失效，请重新检查"
+                : r
+                  ? m.Failure || "条件未全部满足"
+                  : node?.Problem || (!node ? "请绑定可用节点" : "仅 Check · 未更改运行线路");
+      $("view").innerHTML =
+        `<div class="row"><h1>${s.app} 线路配置</h1><span class="pill">${s.applied ? "本机副本" : "草稿"}</span><span class="grow"></span><label class="batch" title="将此场景与其他选中场景一起保存到个人副本，全部通过检查后才能保存"><input type="checkbox" onchange="state().included=this.checked;render()" ${s.included ? "checked" : ""}> 纳入本次保存</label></div>
+ <div class="hero">${mapView(s)}<div class="route"><div><small>当前生效 · 本机</small><div class="node">${esc(s.live || "未确认")}</div><small>${esc(chain(s.live))}</small></div><div class="arrow">→</div>
+ <div class="picker"><label for="route"><small>候选线路 · ${snapshot.Nodes?.length || 0} 项</small></label>
+ <div class="routeField"><input type="search" id="route" aria-controls="matches" aria-expanded="false" autocomplete="off" placeholder="搜索节点、地区或国家代码" oninput="searchRoutes()" onfocus="searchRoutes()" onclick="if($('matches').hidden)searchRoutes()" onkeydown="searchKey(event)">
+ <div id="matches" hidden></div></div><div class="selection">${esc(s.to)} · ${esc(chain(s.to))}</div></div></div>
+ <div class="timing"><b>◷　候选线路 · Check</b><span>首个 TLS 连接 <strong>${m?.Connect ? m.Connect + " ms" : "—"}</strong></span><span>总耗时 <strong class="${m?.Failure || m?.Timeout || r?.Items.some(f => f.Title === "Check 耗时" && !f.Pass) ? "slow" : "fast"}">${m?.Timeout ? "超时" : m?.Total ? m.Total + " ms" : "—"}</strong></span><span>超时上限 <strong>3000 ms</strong></span></div></div>
+ <div class="row checkhead"><h2>通过条件</h2><button class="pill report" onclick="detail()" ${r ? "" : "disabled"}>${r?.Items.filter((f) => f.Pass).length || 0} / ${s.rows.length + 1}　<span id="toggleText">全部展开</span></button><span class="grow"></span><button class="link" onclick="restore()">恢复默认</button><button onclick="edit(-1)" ${s.rows.length >= 32 ? "disabled" : ""}>＋ 添加条件</button></div>
+ <div class="box">${row(s, -1)}${s.rows.map((_, j) => row(s, j)).join("")}</div>
+ <div class="actions"><b class="grow ${r && !r.Pass ? "bad" : "mark"}">${esc(note)}</b><button class="link" onclick="resetDraft()">取消修改</button>
+ <button onclick="check()" ${valid ? "" : "disabled"}>预览并检查</button><button class="primary" onclick="review()" ${selected.length && selected.every(passed) ? "" : "disabled"}>应用到副本 (${selected.length})</button></div>
+ <details><summary>按应用和域名查询当前分流</summary><p class="muted">本地预测仅覆盖已识别的域名和进程规则。点击“已有连接”只读查询本机内核的同域名连接，不向该域名发送请求。</p><div class="row"><input id="lookup" value="${targets[idx]}"><button onclick="lookup()">本地匹配</button><button onclick="lookup(true)">已有连接</button></div><p id="prediction"></p></details>`;
+      $("view").inert = busy;
+      const map = document.querySelector(".routeMap:not([hidden])");
+      if (map) {
+        mapVisibility.observe(map);
+        mapSize.observe(map);
+      }
+    }
+    function refreshData() {
+      present(
+        "刷新代理客户端配置？",
+        '<p>重新加载保存的个人副本。未保存的草稿和检查结果会清空。</p><button class="primary" onclick="modal.close();snapshot=null;all=[];authorize()">确认刷新</button>',
+      );
+    }
+    const updater = (method, ...args) => mygo.call("Updates." + method, ...args);
+    const versionButton = $("version"), updates = $("updates");
+    let savingPreference = false;
+    let versionInfo, available = [], checking = false, installing = false, installed = "", updateMessage = "";
+    function showVersion() {
+      const latest = available[0]?.Version;
+      const current = versionInfo.Current ? "v" + versionInfo.Current : "开发版";
+      versionButton.textContent = current + (installed ? " · 待重启" : latest ? " · 有新版" : "");
+      versionButton.classList.toggle("available", !!latest || !!installed);
+      $("runningVersion").textContent = "RouteCheck  ·  当前 " + current;
+      $("updateStatus").textContent = checking ? "正在检查新版本…"
+        : installing ? "正在下载并验证签名，请勿退出…"
+        : installed ? "已安装 v" + installed + "，下次启动生效"
+        : latest ? current + " → v" + latest + "　共 " + available.length + " 个版本"
+        : updateMessage || "本机版本记录";
+      $("releaseList").innerHTML = (latest ? available : versionInfo.History).map(
+        r => '<section><b>v' + esc(r.Version) + '</b><p>' + esc(r.Notes) + '</p></section>',
+      ).join("");
+      $("closeUpdates").textContent = latest && !installed ? "稍后再说" : "关闭";
+      $("closeUpdates").disabled = installing;
+      $("checkUpdates").disabled = checking || installing || !versionInfo.Enabled;
+      $("checkUpdates").hidden = !!installed;
+      $("installUpdate").hidden = !latest || !!installed;
+      $("installUpdate").disabled = installing;
+      if (!savingPreference) $("checkOnLaunch").checked = versionInfo.Auto;
+      $("checkOnLaunch").disabled = savingPreference || installing || !versionInfo.Enabled || !!versionInfo.Warning;
+      $("updateHint").textContent = installed ? "先导出未保存的草稿，再按 ⌘Q 退出并重新打开 RouteCheck。"
+        : versionInfo.Warning || (!versionInfo.Enabled ? "当前构建不支持应用内更新，或安装位置不可写。"
+        : latest ? "安装后下次启动生效，不会自动退出或改动个人配置。"
+        : "仅从 GitHub 获取更新清单，不上传线路信息。下载和安装需手动确认。");
+    }
+    async function checkUpdates() {
+      checking = true;
+      updateMessage = "";
+      available = [];
+      showVersion();
+      try {
+        available = await updater("Check");
+        if (!available.length) updateMessage = "已是最新版本";
+      } catch (e) {
+        updateMessage = String(e.message || e);
+      } finally {
+        checking = false;
+        showVersion();
+        $("releaseList").scrollTop = 0;
+      }
+    }
+    versionButton.onclick = () => updates.showModal();
+    updates.oncancel = e => { if (installing) e.preventDefault(); };
+    $("closeUpdates").onclick = () => updates.close();
+    $("checkUpdates").onclick = checkUpdates;
+    $("checkOnLaunch").onchange = async e => {
+      const input = e.target, enabled = input.checked;
+      savingPreference = true;
+      input.disabled = true;
+      try {
+        await updater("CheckOnLaunch", enabled);
+        versionInfo.Auto = enabled;
+      } catch {
+        input.checked = versionInfo.Auto;
+        $("updateHint").textContent = "无法保存偏好，请检查本机目录的写入权限。";
+      } finally {
+        savingPreference = false;
+        input.disabled = installing || !versionInfo.Enabled || !!versionInfo.Warning;
+      }
+    };
+    $("installUpdate").onclick = async () => {
+      const target = available[0].Version;
+      installing = true;
+      showVersion();
+      try {
+        await updater("Install", target);
+        installed = target;
+      } catch (e) {
+        available = [];
+        updateMessage = String(e.message || e);
+      } finally {
+        installing = false;
+        showVersion();
+      }
+    };
+    async function loadVersion() {
+      versionInfo = await updater("Version");
+      $("updateIcon").src = document.querySelector("header img").src;
+      versionButton.disabled = busy;
+      showVersion();
+      if (versionInfo.Auto && versionInfo.Enabled) await checkUpdates();
+    }
+    window.addEventListener("unhandledrejection", (e) => message(e.reason));
+    render();
+    loadVersion();
+  </script>
+</html>
