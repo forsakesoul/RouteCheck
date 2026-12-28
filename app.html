@@ -1394,6 +1394,13 @@
     #releaseList b { color: #68e7ce; }
     #releaseList p { margin-top: 6px; color: #c5d4e2; white-space: pre-wrap; line-height: 1.8; }
     #updates .updateButtons { margin-top: 18px; justify-content: flex-end; }
+    dialog:has(#guardPanel) { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
+    #guardPanel h3 { margin: 18px 0 8px; font-size: 15px; }
+    #guardSteps { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; }
+    #guardSteps div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 6px 0; }
+    #guardPanel textarea { width: 100%; height: 240px; font: 12px monospace; background: #101929; color: inherit; }
+    #guardPanel select { margin: 0; }
+    #guardPanel p { line-height: 1.55; }
   </style>
   <div id="shell">
     <header>
@@ -1942,7 +1949,7 @@
         present(
           "检查前预览",
           `<p>${s.app}　${esc(s.live)} → ${esc(s.to)}</p>
- <p>${esc(chain(s.to))}</p><p>仅在隔离内核中连接候选路径，并向以下 Check 地址发送 HTTPS 请求。服务会收到候选出口 IP。</p>
+ <p>${esc(chain(s.to))}</p><p>隔离内核并行访问以下两个 HTTPS 地址。TUN 开启且首跳公网 IPv4 有明确的 /32 直连规则时，首跳会尝试绑定默认物理网卡，首跳可见本机网络出口。服务会收到候选出口 IP。</p>
  <p class="muted">ip-check-origin.leeguoo.com/cdn-cgi/trace<br>ip-check.leeguoo.com/</p>
  <p>不访问业务域名，不切换系统线路。</p>${diffView(diff)}
  <button class="primary" onclick="run()">允许本次 Check</button>`,
@@ -2105,6 +2112,79 @@
         : "";
       return `<div class="line"><span class="symbol">${base ? "◇" : ["◎", "⌖", "◷", "⇄", "≋"][k]}</span><div class="grow"><b>${title}</b><small>${esc(text)}</small></div>${button}${actions}</div>${info}`;
     }
+    const guardStages = [
+      ["local","Claude 代理与 API 入口"], ["system","系统代理"], ["zone","系统时区"],
+      ["git","Git 代理"], ["npm","npm 代理"], ["routes","TUN、DNS 与分流"],
+      ["-4","IPv4 探测"], ["-6","IPv6 探测"], ["guard","专用代理探测"], ["recheck","复核分流"],
+    ];
+    const guardStatus = {passed:"通过", blocked:"拦截", running:"检查中", unknown:"结果未知"};
+    const guardReasons = {mismatch:"与预期设置不符", command:"检查命令失败", controller:"无法核对内核",
+      tun:"规则模式、TUN 或 DNS 劫持异常", node:"固定节点缺失或类型变化", asn:"缺少 AS399358 分流",
+      domain:"域名规则缺失或目标错误", setup:"未设置节点、IP 或时区", error:"检查异常或超时"};
+    function showGuard() {
+      present("Claude Code · 提交预检", `
+        <section id="guardPanel">
+          <p class="muted">手动提交触发。通过仅代表允许继续，不代表服务端已收到请求。关闭面板即停止每 2 秒刷新。</p>
+          <h3>本机记录 · 最近 50 次</h3>
+          <select aria-label="选择预检记录" id="guardHistory"></select>
+          <p id="guardIssue" class="bad"></p>
+          <div id="guardSteps"></div><p class="bad" id="guardReason"></p>
+          <h3>当前连接 <small class="muted" id="guardTime"></small></h3>
+          <div id="guardLive"></div>
+          <p class="muted">最多显示 20 条匹配域名的连接，包含其他应用。短连接可能错过，复用连接无法逐条对应提交。</p>
+          <details><summary>内置规则与 Hook 源码</summary>
+            <p>核对专用回环代理、系统代理、时区、Git 和 npm，再检查规则模式、TUN、DNS 劫持、VLESS 节点、Claude 域名和 AS399358。三路并行查询检测站，要求固定 IP、美国、WARP 关闭，最后复核分流。IPv6 探测不保证远端出口是 IPv6。</p>
+            <p>模板的 TARGET、ADDRESS 和 ZONE 需在本机填写。查看不会安装脚本或改变当前规则。</p>
+            <textarea id="guardCode" readonly aria-label="内置预检模板"></textarea>
+          </details>
+        </section>`);
+      const panel = $("guardPanel"), select = $("guardHistory"), id = generation;
+      const active = () => modal.open && panel.isConnected && generation === id && snapshot;
+      call("PreflightTemplate").then(code => { if (active()) $("guardCode").value = code; })
+        .catch(() => { if (active()) $("guardCode").value = "模板读取失败"; });
+      let history = [];
+      function display() {
+        const r = history.find(x => String(x.At) === select.value) || history[0];
+        const errors = [];
+        $("guardSteps").innerHTML = r ? guardStages.map(([key,title]) => {
+          const [status,reason] = r.Steps[key] || [];
+          if (status === "blocked") errors.push(title + " · " + guardReasons[reason]);
+          const label = status === "running" && r.Status === "unknown" ? "未完成" : guardStatus[status];
+          return `<div>${title}<b class="${status === "passed" ? "mark" : status === "blocked" ? "bad" : "muted"}">${label || "未执行"}</b></div>`;
+        }).join("") : "";
+        $("guardReason").textContent = errors.join(" / ") || (r?.Status === "unknown" ? "未收到最终结果，可能超时或被中断" : "");
+      }
+      select.onchange = display;
+      async function refreshGuard() {
+        if (!active()) return;
+        try {
+          const data = await call("Preflight");
+          if (!active()) return;
+          history = data.History || [];
+          const options = '<option value="">跟随最新</option>' + history.map(r =>
+            `<option value="${r.At}">${new Date(r.At).toLocaleString()} · ${guardStatus[r.Status]} · ${r.Ms} ms</option>`).join("");
+          if (select.dataset.options !== options) {
+            const previous = select.value;
+            select.innerHTML = options;
+            select.dataset.options = options;
+            select.value = history.some(r => String(r.At) === previous) ? previous : "";
+          }
+          select.options[0].text = history.length ? "最新 · " + select.options[1].text : "暂无记录，请确认已启用 Hook 并提交过提示";
+          select.disabled = !history.length;
+          $("guardIssue").textContent = data.HistoryIssue;
+          display();
+          $("guardTime").textContent = new Date().toLocaleTimeString();
+          $("guardLive").innerHTML = esc(data.ConnectionIssue) || data.Connections?.map(x => `<p>${esc(x)}</p>`).join("") || "此刻没有匹配连接";
+        } catch {
+          if (active()) {
+            $("guardIssue").textContent = "刷新失败，记录可能已过期";
+            $("guardLive").textContent = "连接状态未知";
+          }
+        }
+        if (active()) setTimeout(refreshGuard, 2000);
+      }
+      refreshGuard();
+    }
     function render() {
       stopFlow();
       mapVisible = false;
@@ -2127,7 +2207,7 @@
       if (!snapshot) {
         $("view").inert = false;
         $("view").innerHTML =
-          `<div class="gate"><span class="pill">RouteCheck　 /　 本机授权</span><h1>从本机导入线路</h1><p>允许本次会话只读访问本机的生成配置和 Mihomo 接口，用于解析节点、中转、分流和 DNS。仅在点击「已有连接」时读取活动连接元数据。不会修改系统代理、订阅或正在使用的线路。</p><p>选择候选线路只生成草稿。单独确认 Check 后，才会在隔离内核使用所选节点的连接参数。不会向 Claude、Codex 或 AGY 发送业务请求。</p><p>个人配置保存在本机，退出应用或手动撤销后停止读取。</p><button ${lock} class="primary" onclick="authorize()">${busy ? "读取中…" : "允许本次只读导入"}</button> <button onclick="revoke()">暂不允许</button></div>`;
+          `<div class="gate"><span class="pill">RouteCheck　 /　 本机授权</span><h1>从本机导入线路</h1><p>允许本次会话只读访问本机的生成配置和 Mihomo 接口，用于解析节点、中转、分流和 DNS。点击「已有连接」或打开「预检与连接」才读取活动连接。后者还会读取本机脱敏预检记录，关闭面板停止刷新。不会修改系统代理、订阅或正在使用的线路。</p><p>选择候选线路只生成草稿。单独确认 Check 后，才会在隔离内核使用所选节点的连接参数。不会向 Claude、Codex 或 AGY 发送业务请求。</p><p>个人配置保存在本机，退出应用或手动撤销后停止读取。</p><button ${lock} class="primary" onclick="authorize()">${busy ? "读取中…" : "允许本次只读导入"}</button> <button onclick="revoke()">暂不允许</button></div>`;
         return;
       }
       const s = state(),
@@ -2152,7 +2232,7 @@
                   ? m.Failure || "条件未全部满足"
                   : node?.Problem || (!node ? "请绑定可用节点" : "仅 Check · 未更改运行线路");
       $("view").innerHTML =
-        `<div class="row"><h1>${s.app} 线路配置</h1><span class="pill">${s.applied ? "本机副本" : "草稿"}</span><span class="grow"></span><label class="batch" title="将此场景与其他选中场景一起保存到个人副本，全部通过检查后才能保存"><input type="checkbox" onchange="state().included=this.checked;render()" ${s.included ? "checked" : ""}> 纳入本次保存</label></div>
+        `<div class="row"><h1>${s.app} 线路配置</h1>${idx === 0 ? '<button onclick="showGuard()">预检与连接</button>' : ''}<span class="pill">${s.applied ? "本机副本" : "草稿"}</span><span class="grow"></span><label class="batch" title="将此场景与其他选中场景一起保存到个人副本，全部通过检查后才能保存"><input type="checkbox" onchange="state().included=this.checked;render()" ${s.included ? "checked" : ""}> 纳入本次保存</label></div>
  <div class="hero">${mapView(s)}<div class="route"><div><small>当前生效 · 本机</small><div class="node">${esc(s.live || "未确认")}</div><small>${esc(chain(s.live))}</small></div><div class="arrow">→</div>
  <div class="picker"><label for="route"><small>候选线路 · ${snapshot.Nodes?.length || 0} 项</small></label>
  <div class="routeField"><input type="search" id="route" aria-controls="matches" aria-expanded="false" autocomplete="off" placeholder="搜索节点、地区或国家代码" oninput="searchRoutes()" onfocus="searchRoutes()" onclick="if($('matches').hidden)searchRoutes()" onkeydown="searchKey(event)">

@@ -20,6 +20,8 @@ Requires macOS 13 or later and Verge Rev running in Rule mode.
 
 Use your proxy client to switch live traffic. Exported plans omit subscriptions, passwords and previous results.
 
+The Claude panel shows local preflight decisions and live connections. The [optional hook](preflight.py) requires local setup and is never installed automatically.
+
 <details>
 <summary>Installation and source build</summary>
 
@@ -27,7 +29,7 @@ Use macOS 13 or later and Verge Rev in Applications, running in Rule mode. Choos
 
 Open the disk image and drag RouteCheck into Applications. Local preview builds are ad hoc signed and have no Apple notarization. If macOS blocks a build, keep your security settings intact and build from source.
 
-Install Go 1.27.1 or later. From the source directory run
+Install Go 1.27.3 or later. From the source directory run
 
 ```sh
 go test -race ./...

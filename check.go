@@ -16,7 +16,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,8 +36,40 @@ type Measure struct {
 
 func randomID() string { var b [16]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
 
+var physicalRoute = regexp.MustCompile(`(?m)^[ \t]*interface:[ \t]+(en[0-9]+)[ \t]*$`)
+
+// The isolated core is not excluded from the running client's TUN. Only
+// reproduce an explicit direct route to the first server, never the exit.
+func (s *source) firstInterface(ctx context.Context, node Node) string {
+	if !s.Tun || len(node.Hops) == 0 {
+		return ""
+	}
+	ip, _ := s.proxies[node.Hops[0]]["server"].(string)
+	if !publicIPv4(ip) {
+		return ""
+	}
+	for _, rule := range s.rules {
+		fields := strings.Split(rule, ",")
+		if fields[0] == "MATCH" {
+			break
+		}
+		if len(fields) < 3 || fields[0] != "IP-CIDR" || fields[1] != ip+"/32" {
+			continue
+		}
+		if fields[2] != "DIRECT" {
+			return ""
+		}
+		out, err := exec.CommandContext(ctx, "/sbin/route", "-n", "get", "-inet", "default").Output()
+		if parts := physicalRoute.FindSubmatch(out); err == nil && len(parts) == 2 {
+			return string(parts[1])
+		}
+		break
+	}
+	return ""
+}
+
 // Never inherit a subscription's listeners, providers, health checks or DNS policy.
-func (s *source) isolated(node Node, port int, pass string) ([]byte, error) {
+func (s *source) isolated(node Node, port int, pass, firstInterface string) ([]byte, error) {
 	if node.Problem != "" || len(node.Hops) == 0 {
 		return nil, errors.New("无法确认候选路径")
 	}
@@ -58,6 +93,9 @@ func (s *source) isolated(node Node, port int, pass string) ([]byte, error) {
 			copy["dialer-proxy"] = fmt.Sprintf("hop%d", i-1)
 		} else {
 			delete(copy, "dialer-proxy")
+			if firstInterface != "" {
+				copy["interface-name"] = firstInterface
+			}
 		}
 		proxies = append(proxies, copy)
 	}
@@ -128,7 +166,7 @@ func probe(ctx context.Context, s *source, node Node) (m Measure) {
 	}
 	addr := listener.Addr().String()
 	pass := randomID()
-	config, e := s.isolated(node, listener.Addr().(*net.TCPAddr).Port, pass)
+	config, e := s.isolated(node, listener.Addr().(*net.TCPAddr).Port, pass, s.firstInterface(ctx, node))
 	listener.Close()
 	if e != nil {
 		m.Failure = e.Error()
@@ -143,6 +181,7 @@ func probe(ctx context.Context, s *source, node Node) (m Measure) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	var firstTLS atomic.Int64
 	tr := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 32768}
 	tr.DialTLSContext = func(c context.Context, network, target string) (net.Conn, error) {
 		if target != traceHost+":443" && target != checkHost+":443" {
@@ -173,9 +212,7 @@ func probe(ctx context.Context, s *source, node Node) (m Measure) {
 		if err = conn.HandshakeContext(c); err != nil {
 			return nil, err
 		}
-		if m.Connect == 0 {
-			m.Connect = time.Since(start).Milliseconds()
-		}
+		firstTLS.CompareAndSwap(0, time.Since(start).Milliseconds())
 		success = true
 		return conn, nil
 	}
@@ -187,25 +224,44 @@ func probe(ctx context.Context, s *source, node Node) (m Measure) {
 			m.Failure = "Check 超时"
 		}
 	}()
-	for _, url := range []string{"https://" + traceHost + "/cdn-cgi/trace", "https://" + checkHost + "/"} {
-		req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
-		resp, err := client.Do(req)
+	// Independent HTTPS requests share the same deadline. Collect both before
+	// reading timing fields or stopping the isolated core.
+	urls := []string{"https://" + traceHost + "/cdn-cgi/trace", "https://" + checkHost + "/"}
+	results := make([]Measure, len(urls))
+	var wg sync.WaitGroup
+	for i, url := range urls {
+		wg.Go(func() { results[i] = checkURL(ctx, &client, url) })
+	}
+	wg.Wait()
+	m.Connect = firstTLS.Load()
+	m.IP, m.Country = results[0].IP, results[0].Country
+	for i, r := range results {
+		if r.Failure != "" {
+			m.Failure = []string{"出口探测", "检测页"}[i] + " · " + r.Failure
+			break
+		}
+	}
+	return
+}
+
+func checkURL(ctx context.Context, client *http.Client, url string) (m Measure) {
+	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		m.Failure = "无法完成 Check 连接或 TLS 验证"
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	resp.Body.Close()
+	if err != nil || len(body) >= 2<<20 || len(body) == 0 || resp.StatusCode != 200 {
+		m.Failure = fmt.Sprintf("Check 响应无效（HTTP %d）", resp.StatusCode)
+		return
+	}
+	if req.URL.Host == traceHost {
+		m.IP, m.Country, err = parseTrace(string(body))
 		if err != nil {
-			m.Failure = "无法完成 Check 连接或 TLS 验证"
+			m.Failure = err.Error()
 			return
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		resp.Body.Close()
-		if err != nil || len(body) >= 2<<20 || len(body) == 0 || resp.StatusCode != 200 {
-			m.Failure = fmt.Sprintf("Check 响应无效（HTTP %d）", resp.StatusCode)
-			return
-		}
-		if req.URL.Host == traceHost {
-			m.IP, m.Country, err = parseTrace(string(body))
-			if err != nil {
-				m.Failure = err.Error()
-				return
-			}
 		}
 	}
 	return

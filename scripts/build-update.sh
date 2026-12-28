@@ -37,7 +37,7 @@ for arch in arm64 amd64; do
   app="$dir/RouteCheck.app"
   version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
   dmg="$dir/RouteCheck-$arch.dmg"
-  mv "$dir/RouteCheck $version $arch.dmg" "$dmg"
+  mv "$dir/routecheck-$version-$arch.dmg" "$dmg"
   codesign --verify --deep --strict "$app"
   hdiutil verify "$dmg" >/dev/null
   test -s "$app/Contents/Resources/LICENSE"

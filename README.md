@@ -20,6 +20,8 @@
 
 RouteCheck 只保存个人副本。要切换实际线路，请在代理客户端中操作。
 
+Claude 页的 **预检与连接** 可查看本机提交记录和实时线路。[内置规则和接入说明](docs/guide.md#claude-提交预检)
+
 ## 致谢
 
 感谢 [Go](https://go.dev/) 和 [MyGo](https://github.com/egoist/mygo) 社区提供开发工具，也感谢 [go-yaml](https://github.com/go-yaml/yaml) 为线路方案的导入和导出提供 YAML 支持。

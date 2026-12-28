@@ -93,7 +93,7 @@ func TestIsolation(t *testing.T) {
 	if fmt.Sprint(node.Regions) != "[KR US]" {
 		t.Fatal(node)
 	}
-	cfg, e := s.isolated(node, 3333, "test")
+	cfg, e := s.isolated(node, 3333, "test", "en7")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -109,6 +109,9 @@ func TestIsolation(t *testing.T) {
 	}
 	if yaml.Unmarshal(cfg, &c) != nil || c.Tun.Enable || len(c.Rules) != 3 || c.Rules[2] != "MATCH,REJECT" || len(c.Proxies) != 2 || c.Proxies[1]["dialer-proxy"] != "hop0" {
 		t.Fatal("isolation")
+	}
+	if c.Proxies[0]["interface-name"] != "en7" || c.Proxies[1]["interface-name"] != nil || s.proxies[node.Hops[0]]["interface-name"] != nil {
+		t.Fatal("interface must be scoped to the isolated first hop")
 	}
 	s.choices["group"] = "group"
 	if s.resolve("group").Problem == "" {
@@ -178,7 +181,7 @@ func TestCoreLoopback(t *testing.T) {
 		t.Fatal(e)
 	}
 	addr := l.Addr().String()
-	config, e := s.isolated(s.resolve("示例-美国出口"), l.Addr().(*net.TCPAddr).Port, randomID())
+	config, e := s.isolated(s.resolve("示例-美国出口"), l.Addr().(*net.TCPAddr).Port, randomID(), "")
 	l.Close()
 	if e != nil {
 		t.Fatal(e)
