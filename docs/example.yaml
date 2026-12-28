@@ -7,6 +7,6 @@ plans:
       - field: 出口地区
         value: US
       - field: Check 耗时
-        value: "1500"
+        value: "3000"
       - field: 本地分流匹配
         value: chatgpt.com

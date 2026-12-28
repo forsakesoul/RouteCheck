@@ -25,7 +25,7 @@ import (
 
 const traceHost = "ip-check-origin.leeguoo.com"
 const checkHost = "ip-check.leeguoo.com"
-const limit = 3 * time.Second
+const limit = 5 * time.Second
 
 type Measure struct {
 	IP, Country    string

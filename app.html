@@ -1126,7 +1126,9 @@
       color: #d9eaff;
       white-space: nowrap;
     }
-    .timing .slow {
+    .timing .normal { color: #f4d77b; }
+    .timing .slow { color: #ffad64; }
+    .timing .failed {
       color: #ff9e8d;
     }
     .timing .fast {
@@ -1459,6 +1461,7 @@
       DE: ["德国", 10.45, 51.17, "国家参考"],
     };
     const project = ([, lon, lat]) => [((lon + 385) % 360) * 2.5, (82 - lat) * 2.5];
+    const defaultCheckMs = 3000;
     const fields = ["出口地区", "出口 IP", "Check 耗时", "本地分流匹配", "本地 DNS 策略"];
     const cities = [
       ["北京", 116.4074, 39.9042], ["上海", 121.4737, 31.2304], ["杭州", 120.1551, 30.2741],
@@ -1724,7 +1727,7 @@
             "仅比对本地策略，不查询 DNS",
           ][k] +
           "</small>";
-        $("expected").value = k === r[0] ? r[1] : ["自动", "", "1500", targets[idx], targets[idx]][k];
+        $("expected").value = k === r[0] ? r[1] : ["自动", "", String(defaultCheckMs), targets[idx], targets[idx]][k];
         $("error").textContent = "";
       }
       $("field").onchange = input;
@@ -1800,7 +1803,7 @@
     const findNode = (name) => snapshot?.Nodes?.find((n) => n.Name === name);
     const defaults = (i) => [
       [0, "自动"],
-      [2, "1500"],
+      [2, String(defaultCheckMs)],
       [3, targets[i]],
       ...(i === 0 ? [[4, targets[i]]] : []),
     ];
@@ -2094,12 +2097,21 @@
         out.textContent = String(e);
       }
     }
+    function checkTiming(m) {
+      if (!m) return "—";
+      if (m.Timeout) return '<strong class="failed">超时</strong>';
+      if (m.Failure) return '<strong class="failed">未完成</strong>';
+      if (!m.Total) return "—";
+      const [style, grade] = m.Total <= 1500 ? ["fast", "优秀"]
+        : m.Total <= defaultCheckMs ? ["normal", "正常"] : ["slow", "较慢"];
+      return `<strong class="${style}">${esc(m.Total)} ms · ${grade}</strong>`;
+    }
     function row(s, j) {
       const f = s.report?.Items[j + 1],
         base = j === -1;
       const [k, v] = base ? [-1, ""] : s.rows[j];
       const title = base ? "基础检查" : fields[k],
-        text = base ? "配置有效 · 隔离 Check · 最终出口" : k === 2 ? "≤ " + v + " ms" : v;
+        text = base ? "配置有效 · 隔离 Check · 最终出口" : k === 2 ? "≤ " + v + " ms" + (f ? " · 实测 " + f.Got : "") : v;
       const status = f ? (f.Pass ? "通过" : f.Got === "未完成" ? "未完成" : "未通过") : "待检查";
       const actions = base
         ? '<small style="width:91px;text-align:center">始终必检</small>'
@@ -2237,7 +2249,7 @@
  <div class="picker"><label for="route"><small>候选线路 · ${snapshot.Nodes?.length || 0} 项</small></label>
  <div class="routeField"><input type="search" id="route" aria-controls="matches" aria-expanded="false" autocomplete="off" placeholder="搜索节点、地区或国家代码" oninput="searchRoutes()" onfocus="searchRoutes()" onclick="if($('matches').hidden)searchRoutes()" onkeydown="searchKey(event)">
  <div id="matches" hidden></div></div><div class="selection">${esc(s.to)} · ${esc(chain(s.to))}</div></div></div>
- <div class="timing"><b>◷　候选线路 · Check</b><span>首个 TLS 连接 <strong>${m?.Connect ? m.Connect + " ms" : "—"}</strong></span><span>总耗时 <strong class="${m?.Failure || m?.Timeout || r?.Items.some(f => f.Title === "Check 耗时" && !f.Pass) ? "slow" : "fast"}">${m?.Timeout ? "超时" : m?.Total ? m.Total + " ms" : "—"}</strong></span><span>超时上限 <strong>3000 ms</strong></span></div></div>
+ <div class="timing"><b>◷　候选线路 · Check</b><span>首个 TLS 连接 <strong>${m?.Connect ? m.Connect + " ms" : "—"}</strong></span><span>总耗时 ${checkTiming(m)}</span><span>超时上限 <strong>5000 ms</strong></span></div></div>
  <div class="row checkhead"><h2>通过条件</h2><button class="pill report" onclick="detail()" ${r ? "" : "disabled"}>${r?.Items.filter((f) => f.Pass).length || 0} / ${s.rows.length + 1}　<span id="toggleText">全部展开</span></button><span class="grow"></span><button class="link" onclick="restore()">恢复默认</button><button onclick="edit(-1)" ${s.rows.length >= 32 ? "disabled" : ""}>＋ 添加条件</button></div>
  <div class="box">${row(s, -1)}${s.rows.map((_, j) => row(s, j)).join("")}</div>
  <div class="actions"><b class="grow ${r && !r.Pass ? "bad" : "mark"}">${esc(note)}</b><button class="link" onclick="resetDraft()">取消修改</button>
