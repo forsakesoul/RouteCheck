@@ -1,53 +1,67 @@
-<h1><img src="assets/title.png" alt="" width="36" align="absmiddle"> RouteCheck</h1>
+<div align="center">
 
-[简体中文](README.md) · English
+<img src="assets/title.png" width="64" alt="RouteCheck route icon">
 
-Reuse routing preferences for Claude, Codex and AGY across Macs. Transfer plans manually as YAML, then verify the exit and timing on each Mac.
+# RouteCheck
 
-[Example YAML](docs/example.yaml) · [User guide in Chinese](docs/guide.md) · [Changelog](CHANGELOG.md)
+[![Latest release](https://img.shields.io/github/v/release/forsakesoul/RouteCheck)](https://github.com/forsakesoul/RouteCheck/releases/latest)
+[![MIT](https://img.shields.io/badge/license-MIT-2ea48d)](LICENSE)
 
-![Claude route from Hangzhou via Seoul to a US exit](docs/route-preview.png)
+[简体中文](README.md) · **English**
 
-[Home](https://forsakesoul.github.io/RouteCheck/) · [52-second video](https://forsakesoul.github.io/RouteCheck/#film) · [Downloads and checksums](https://github.com/forsakesoul/RouteCheck/releases/latest)
+**See how Claude, Codex and AGY are routed on your Mac. Check the exit before switching nodes.**
+
+[Install](#install) · [Quick start](#quick-start) · [Guide in Chinese](docs/guide.md) · [52-second video](https://forsakesoul.github.io/RouteCheck/#film)
+
+</div>
+
+[![Claude route from Hangzhou through a Seoul relay to a US exit, shown in the Chinese interface](docs/route-preview.png)](docs/guide.md#看懂地图)
+
+*Example from v0.0.1. The map infers locations from node names. Run a Check to verify the exit.*
+
+## What can I check?
+
+| Question | Where to look |
+| --- | --- |
+| Do the Codex CLI and desktop app take the same route? | Select each app and look up the same domain. Compare the matched rules and DNS policies, then check process names in live connections. |
+| If I relay through Seoul, where does my traffic exit? | Select a candidate and authorize a Check. Expand the first row to see the public IP and region reported by the test site. Compare the first TLS handshake time with the total duration. |
+| Why was my Claude Code prompt blocked? | Set up the [optional hook](preflight.py), then open **预检与连接** to review the steps, timing and reasons for the last 50 manual submissions. A pass only confirms that the hook allowed the submission. |
+
+Moving to another Mac? Export the apps, node names and conditions as YAML and import them manually. Subscriptions, passwords and past results stay on the original Mac. Verify the exit again because groups with identical names can select different nodes.
+
+## Supported setup
+
+- macOS 13 or later on Apple silicon or Intel. Keep Clash Verge Rev in Applications under its original name, start the core and select Rule mode.
+- Read-only import and preview leave live traffic unchanged. Check uses an isolated core to contact [two test endpoints](docs/guide.md#数据与网络访问) without sending model requests. Switch routes in your proxy client.
+- Claude preflight requires [manual setup](docs/guide.md#claude-提交预检). RouteCheck never installs the hook automatically.
+
+## Install
+
+> [!WARNING]
+> Local builds use ad hoc signatures and lack Apple notarization. Stop if the source is untrusted or the checksum differs. If macOS blocks the app, keep your security settings intact and [build from source](docs/guide.md#从源码构建).
+
+1. From the [latest release](https://github.com/forsakesoul/RouteCheck/releases/latest), download `SHA256SUMS.txt` and either `RouteCheck-arm64.dmg` for Apple silicon or `RouteCheck-amd64.dmg` for Intel.
+2. In Downloads, run `shasum -a 256 RouteCheck-arm64.dmg`, substituting the Intel filename if needed. Compare the digest with the matching entry for that release. Open the disk image and drag RouteCheck into Applications.
 
 ## Quick start
 
-Requires macOS 13 or later and Verge Rev running in Rule mode.
+1. Open RouteCheck, click **允许本次只读导入** to allow read-only access for this session, then select **Claude**. Compare the current and candidate routes on the map.
+2. Pick a candidate node and click **预览并检查**. Review the endpoints, then click **允许本次 Check**.
+3. Expand **基础检查** to see the exit region and IP. If only the timing check fails, compare the measured duration with your limit.
 
-1. Grant read-only access, pick an app and compare routes offline.
-2. Review the [check endpoints](docs/guide.md#数据与网络访问) before authorizing a Check. Expand any row to see the result.
-3. Once all checks pass, confirm a recheck within two minutes to save your local copy.
+Once all conditions pass, click **应用到副本** within two minutes and confirm the recheck to save a local copy.
 
-Use your proxy client to switch live traffic. Exported plans omit subscriptions, passwords and previous results.
+## Documentation
 
-The Claude panel shows local preflight decisions and live connections. The [optional hook](preflight.py) requires local setup and is never installed automatically.
+| Task | Links |
+| --- | --- |
+| Get started | [Installation](docs/guide.md#安装与启动) · [User guide in Chinese](docs/guide.md) |
+| Diagnose routing and timing | [Trace traffic](docs/guide.md#如何判断流量去了哪里) · [Check conditions](docs/guide.md#设置通过条件) |
+| Move a plan | [Transfer between Macs](docs/guide.md#在另一台-mac-上继续编辑) · [Example YAML](docs/example.yaml) |
+| Explore the project | [Home](https://forsakesoul.github.io/RouteCheck/) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/forsakesoul/RouteCheck/issues) |
 
-<details>
-<summary>Installation and source build</summary>
-
-Use macOS 13 or later and Verge Rev in Applications, running in Rule mode. Choose `RouteCheck-arm64.dmg` for Apple silicon or `RouteCheck-amd64.dmg` for Intel. In Downloads, run `shasum -a 256 RouteCheck-arm64.dmg` with your filename. Compare the result with the matching entry in that release’s `SHA256SUMS.txt`. Stop if the source is untrusted or the digest differs.
-
-Open the disk image and drag RouteCheck into Applications. Local preview builds are ad hoc signed and have no Apple notarization. If macOS blocks a build, keep your security settings intact and build from source.
-
-Install Go 1.27.3 or later. From the source directory run
-
-```sh
-go test -race ./...
-go vet ./...
-go tool mygo build -skip-dmg
-open "build/darwin-$(go env GOARCH)/RouteCheck.app"
-```
-
-Tests use fixtures and temporary directories. When Mihomo is available, one test starts an isolated loopback listener. See the [Chinese guide](docs/guide.md) for troubleshooting and packaging.
-
-</details>
+[MIT license](LICENSE) · [Third-party notices](resources/THIRD-PARTY-NOTICES.txt)
 
 ## Acknowledgments
 
-Thanks to the [Go](https://go.dev/) and [MyGo](https://github.com/egoist/mygo) communities for the desktop development tools, and to [go-yaml](https://github.com/go-yaml/yaml) for YAML import and export.
-
-Thanks to [Mihomo](https://github.com/MetaCubeX/mihomo) for the routing engine and to [Natural Earth](https://www.naturalearthdata.com/) for the public domain map data.
-
-We used [motion-use](https://github.com/leeguooooo/motion-use) to storyboard and animate the [52-second introduction](https://forsakesoul.github.io/RouteCheck/#film). Thanks to its creators and contributors.
-
-[MIT license](LICENSE) · [Third-party notices](resources/THIRD-PARTY-NOTICES.txt)
+Thanks to the maintainers of [Go](https://go.dev/), [MyGo](https://github.com/egoist/mygo), [go-yaml](https://github.com/go-yaml/yaml) and [Mihomo](https://github.com/MetaCubeX/mihomo). The map uses public domain data from [Natural Earth](https://www.naturalearthdata.com/). The video was made with [motion-use](https://github.com/leeguooooo/motion-use).
