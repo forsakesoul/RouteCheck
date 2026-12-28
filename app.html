@@ -1947,11 +1947,23 @@
     function check() {
       const s = state();
       task(async (id) => {
+        await pendingInvalidation;
+        if (id !== generation) return;
+        const fresh = await call("RefreshForPreview");
+        if (id !== generation) return;
+        if (fresh) {
+          snapshot = fresh;
+          for (const item of all) {
+            item.live = fresh.Current[item.app];
+            item.report = null;
+            item.until = 0;
+          }
+        }
         const diff = await call("Preview", plan(s));
         if (id !== generation) return;
         present(
           "检查前预览",
-          `<p>${s.app}　${esc(s.live)} → ${esc(s.to)}</p>
+          `${fresh ? '<p class="muted">已刷新本机线路，保留候选和条件。旧检查结果已失效，请核对后再检查。</p>' : ''}<p>${s.app}　${esc(s.live)} → ${esc(s.to)}</p>
  <p>${esc(chain(s.to))}</p><p>隔离内核并行访问以下两个 HTTPS 地址。TUN 开启且首跳公网 IPv4 有明确的 /32 直连规则时，首跳会尝试绑定默认物理网卡，首跳可见本机网络出口。服务会收到候选出口 IP。</p>
  <p class="muted">ip-check-origin.leeguoo.com/cdn-cgi/trace<br>ip-check.leeguoo.com/</p>
  <p>不访问业务域名，不切换系统线路。</p>${diffView(diff)}
@@ -2228,7 +2240,8 @@
         node = findNode(s.to),
         selected = all.filter((x) => x.included);
       const valid = node && !node.Problem && s.rows.length > 0 && snapshot.Mode === "rule";
-      const note = busy
+      const issue = $("message").textContent;
+      const note = issue || (busy
         ? "正在处理，请稍候…"
         : snapshot.Mode !== "rule"
           ? "仅支持规则模式"
@@ -2242,7 +2255,7 @@
                   : "检查已失效，请重新检查"
                 : r
                   ? m.Failure || "条件未全部满足"
-                  : node?.Problem || (!node ? "请绑定可用节点" : "仅 Check · 未更改运行线路");
+                  : node?.Problem || (!node ? "请绑定可用节点" : "仅 Check · 未更改运行线路"));
       $("view").innerHTML =
         `<div class="row"><h1>${s.app} 线路配置</h1>${idx === 0 ? '<button onclick="showGuard()">预检与连接</button>' : ''}<span class="pill">${s.applied ? "本机副本" : "草稿"}</span><span class="grow"></span><label class="batch" title="将此场景与其他选中场景一起保存到个人副本，全部通过检查后才能保存"><input type="checkbox" onchange="state().included=this.checked;render()" ${s.included ? "checked" : ""}> 纳入本次保存</label></div>
  <div class="hero">${mapView(s)}<div class="route"><div><small>当前生效 · 本机</small><div class="node">${esc(s.live || "未确认")}</div><small>${esc(chain(s.live))}</small></div><div class="arrow">→</div>
@@ -2252,7 +2265,7 @@
  <div class="timing"><b>◷　候选线路 · Check</b><span>首个 TLS 连接 <strong>${m?.Connect ? m.Connect + " ms" : "—"}</strong></span><span>总耗时 ${checkTiming(m)}</span><span>超时上限 <strong>5000 ms</strong></span></div></div>
  <div class="row checkhead"><h2>通过条件</h2><button class="pill report" onclick="detail()" ${r ? "" : "disabled"}>${r?.Items.filter((f) => f.Pass).length || 0} / ${s.rows.length + 1}　<span id="toggleText">全部展开</span></button><span class="grow"></span><button class="link" onclick="restore()">恢复默认</button><button onclick="edit(-1)" ${s.rows.length >= 32 ? "disabled" : ""}>＋ 添加条件</button></div>
  <div class="box">${row(s, -1)}${s.rows.map((_, j) => row(s, j)).join("")}</div>
- <div class="actions"><b class="grow ${r && !r.Pass ? "bad" : "mark"}">${esc(note)}</b><button class="link" onclick="resetDraft()">取消修改</button>
+ <div class="actions"><b role="status" class="grow ${issue || (r && !r.Pass) ? "bad" : "mark"}">${esc(note)}</b><button class="link" onclick="resetDraft()">取消修改</button>
  <button onclick="check()" ${valid ? "" : "disabled"}>预览并检查</button><button class="primary" onclick="review()" ${selected.length && selected.every(passed) ? "" : "disabled"}>应用到副本 (${selected.length})</button></div>
  <details><summary>按应用和域名查询当前分流</summary><p class="muted">本地预测仅覆盖已识别的域名和进程规则。点击“已有连接”只读查询本机内核的同域名连接，不向该域名发送请求。</p><div class="row"><input id="lookup" value="${targets[idx]}"><button onclick="lookup()">本地匹配</button><button onclick="lookup(true)">已有连接</button></div><p id="prediction"></p></details>`;
       $("view").inert = busy;

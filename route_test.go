@@ -471,3 +471,33 @@ func TestClaudeBrowserSTUN(t *testing.T) {
 		}
 	}
 }
+
+func TestAGYSharedDomainBeforeDesktop(t *testing.T) {
+	s := fixture(t)
+	const target = "示例-首尔"
+	const shared = "DOMAIN,daily-cloudcode-pa.googleapis.com,"
+	const desktop = "PROCESS-PATH-REGEX,^/Applications/Antigravity[.]app/Contents/,"
+	p := Plan{"AGY 桌面", target, []Condition{{"本地分流匹配", "daily-cloudcode-pa.googleapis.com"}}}
+	s.rules = []string{shared + target, desktop + target, "MATCH,DIRECT"}
+	d, changes, err := s.draft(p)
+	if err != nil || len(changes) != 0 || !evaluate(d, p, Measure{Country: "KR", IP: "203.0.113.5", Total: 100}).Pass {
+		t.Fatal("same exit should be verifiable", err)
+	}
+	for _, rule := range []string{shared + "group", "DOMAIN-SUFFIX,googleapis.com," + target, "MATCH," + target} {
+		s.rules[0] = rule
+		if _, _, err = s.draft(p); err == nil {
+			t.Fatal("unsafe override", rule)
+		}
+	}
+	s.rules = []string{shared + target}
+	if _, _, err = s.draft(p); err == nil {
+		t.Fatal("missing application rule")
+	}
+}
+
+func TestRefreshForPreviewRequiresAuthorization(t *testing.T) {
+	v := new(Service)
+	if snapshot, err := v.RefreshForPreview(); snapshot != nil || err != stale {
+		t.Fatal("refresh must not grant read access")
+	}
+}

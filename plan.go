@@ -190,6 +190,19 @@ func owns(app, r string) bool {
 	return false
 }
 
+// Shared API rules can confirm an existing path but must never be rewritten
+// when editing only one client. The draft also requires an app-specific rule.
+func verifiesRoute(app, host, rule string) bool {
+	if owns(app, rule) {
+		return true
+	}
+	if app != "AGY 桌面" && app != "AGY CLI" {
+		return false
+	}
+	f := ruleFields(rule)
+	return len(f) == 3 && f[0] == "DOMAIN" && f[1] == host && (host == "daily-cloudcode-pa.googleapis.com" || host == "cloudcode-pa.googleapis.com")
+}
+
 func (s *source) draft(p Plan) (*source, []string, error) {
 	if e := p.validate(); e != nil {
 		return nil, nil, e
@@ -279,7 +292,7 @@ func (s *source) draft(p Plan) (*source, []string, error) {
 		}
 	}
 	i, t := d.match(p.App, hosts[appIndex(p.App)])
-	if !matched || i < 0 || t != p.Target || !owns(p.App, d.rules[i]) {
+	if !matched || i < 0 || t != p.Target || !verifiesRoute(p.App, hosts[appIndex(p.App)], d.rules[i]) {
 		return nil, nil, errors.New("缺少对应规则或优先级冲突，不能安全覆盖")
 	}
 	return &d, changes, nil
@@ -325,7 +338,7 @@ func evaluate(d *source, p Plan, m Measure) Report {
 			f.Pass = !m.Timeout && m.Total > 0 && m.Total <= int64(ms)
 		case "本地分流匹配":
 			i, t := d.match(p.App, c.Value)
-			f.Pass = i >= 0 && t == p.Target && owns(p.App, d.rules[i])
+			f.Pass = i >= 0 && t == p.Target && verifiesRoute(p.App, c.Value, d.rules[i])
 			if i >= 0 {
 				f.Got = fmt.Sprintf("#%d %s", i+1, d.rules[i])
 			} else {

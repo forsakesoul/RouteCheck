@@ -117,6 +117,33 @@ func (v *Service) saved() ([]Plan, error) {
 }
 func (v *Service) ValidateCondition(c Condition) error { return c.validate() }
 
+// Only refresh before presenting the path for consent. Check and Apply
+// still reject changes after the user has seen the preview.
+func (v *Service) RefreshForPreview() (*Snapshot, error) {
+	v.mu.Lock()
+	old, ctx, id := v.source, v.ctx, v.epoch
+	v.mu.Unlock()
+	if old == nil {
+		return nil, stale
+	}
+	fresh, err := loadSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if ctx.Err() != nil || v.source != old || v.epoch != id {
+		return nil, stale
+	}
+	if old.Revision == fresh.Revision {
+		return nil, nil
+	}
+	v.source = fresh
+	v.epoch++
+	v.approvals = map[string]approval{}
+	return &fresh.Snapshot, nil
+}
+
 func (v *Service) Preview(p Plan) ([]string, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
