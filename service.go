@@ -439,6 +439,39 @@ func (v *Service) ResetMapLocation() error {
 	return err
 }
 
+func validTheme(name string) bool {
+	return name == "ocean" || name == "violet" || name == "amber"
+}
+
+func (v *Service) Theme() (string, error) {
+	raw, err := readRegularFile(filepath.Join(v.dir, "theme.json"), 256)
+	if os.IsNotExist(err) {
+		return "ocean", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var name string
+	if json.Unmarshal(raw, &name) != nil || !validTheme(name) {
+		return "ocean", nil
+	}
+	return name, nil
+}
+
+func (v *Service) SetTheme(name string) error {
+	if !validTheme(name) {
+		return errors.New("不支持的主题色")
+	}
+	raw, err := json.Marshal(name)
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(v.dir, 0700); err != nil {
+		return err
+	}
+	return writeAtomic(filepath.Join(v.dir, "theme.json"), raw)
+}
+
 var yamlFilters = []mygo.FileFilter{{Name: "RouteCheck YAML", Extensions: []string{"yaml", "yml"}}}
 
 func (v *Service) Import() ([]Plan, error) {
