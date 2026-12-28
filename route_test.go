@@ -220,6 +220,43 @@ func TestMapLocation(t *testing.T) {
 	}
 }
 
+func TestThemePreference(t *testing.T) {
+	dir := t.TempDir()
+	v := &Service{dir: dir}
+	if got, err := v.Theme(); err != nil || got != "ocean" {
+		t.Fatalf("missing theme: got=%q err=%v", got, err)
+	}
+	for _, want := range []string{"violet", "amber"} {
+		if err := v.SetTheme(want); err != nil {
+			t.Fatal(err)
+		}
+		reloaded := &Service{dir: dir}
+		if got, err := reloaded.Theme(); err != nil || got != want {
+			t.Fatalf("reloaded theme: got=%q want=%q err=%v", got, want, err)
+		}
+	}
+	for _, bad := range []string{"neon", ""} {
+		if v.SetTheme(bad) == nil {
+			t.Fatalf("accepted invalid theme %q", bad)
+		}
+	}
+	reloaded := &Service{dir: dir}
+	if got, err := reloaded.Theme(); err != nil || got != "amber" {
+		t.Fatalf("invalid write corrupted theme: got=%q err=%v", got, err)
+	}
+	for _, corrupt := range [][]byte{[]byte("{bad"), []byte(`"neon"`)} {
+		if err := os.WriteFile(filepath.Join(dir, "theme.json"), corrupt, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := reloaded.Theme(); err != nil || got != "ocean" {
+			t.Fatalf("corrupt theme fallback: got=%q err=%v", got, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "personal.yaml")); !os.IsNotExist(err) {
+		t.Fatal("theme setting touched route plans")
+	}
+}
+
 func TestDNSPolicyGate(t *testing.T) {
 	const server = "https://dns.example/dns-query"
 	for _, tc := range []struct {
