@@ -1979,19 +1979,39 @@
       white-space: nowrap;
     }
     #version.available { color: var(--blue); border-color: var(--blue); }
-    #updates { width: min(540px, 92vw); padding: 24px; overflow: hidden; }
+    #settings {
+      --app-region: no-drag;
+      display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+      font-size: 13px; padding: 4px 10px; min-height: 30px;
+    }
+    #updates { width: min(590px, 92vw); padding: 24px; overflow: auto; }
+    #updates > * { flex-shrink: 0; }
+    #updates #releaseList { flex-shrink: 1; min-height: 120px; }
+    #updates h3 { margin: 18px 0 10px; font-size: 14px; }
+    #updates .settingsRow { margin: 16px 0; flex-wrap: wrap; }
+    #updates .settingsCard { border: 1px solid var(--btn-border); border-radius: 14px; padding: 16px; background: var(--bg-shell); }
+    #updates .settingsCard .settingsRow { border-top: 1px solid var(--btn-border); padding-top: 14px; margin: 14px 0 4px; }
+    #updates .settingsCard .grow { min-width: 160px; overflow-wrap: anywhere; }
+    #updates .settingsCard button { flex-shrink: 0; }
+    #updates #checkOnLaunch {
+      appearance: none; -webkit-appearance: none; width: 40px; height: 24px; min-height: 24px;
+      background: var(--muted); border-radius: 16px; border: none; margin: 0; padding: 3px; cursor: pointer;
+    }
+    #updates #checkOnLaunch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--bg-shell); }
+    #updates #checkOnLaunch:checked { background: var(--blue); }
+    #updates #checkOnLaunch:checked::before { transform: translateX(16px); }
+    #updates #checkOnLaunch:disabled { opacity: .5; cursor: not-allowed; }
     #updates[open] { display: flex; flex-direction: column; }
     #updates h2, #updates p { margin: 0; }
     #updateIcon { border-radius: 10px; }
     #updates .muted { font-size: 13px; line-height: 1.7; }
-    #updates label { margin: 12px 0 2px; }
-    #updates #updateStatus { margin: 18px 0 12px; font-weight: 600; }
+    #updates label { margin-bottom: 6px; cursor: pointer; }
+    #updates #updateStatus { font-weight: 600; }
     #releaseList { overflow: auto; padding-right: 6px; min-height: 48px; }
-    #releaseList section { padding: 12px 16px; background: #0c1a29; border-radius: 12px; }
+    #releaseList section { padding: 12px 16px; background: var(--bg-shell); border-radius: 12px; }
     #releaseList section + section { margin-top: 8px; }
-    #releaseList b { color: #68e7ce; }
+    #releaseList b { color: var(--blue); }
     #releaseList p { margin-top: 6px; color: #c5d4e2; white-space: pre-wrap; line-height: 1.8; }
-    #updates .updateButtons { margin-top: 18px; justify-content: flex-end; }
     dialog:has(#guardPanel) { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
     #guardPanel h3 { margin: 18px 0 8px; font-size: 15px; }
     #guardSteps { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; }

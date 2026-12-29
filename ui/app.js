@@ -264,6 +264,11 @@
       if ($("matches") && !e.target.closest(".routeField")) closeRoutes();
     });
     document.addEventListener("keydown", (e) => {
+      if (e.metaKey && e.key === "," && !e.altKey && !e.ctrlKey && !e.shiftKey && !modal.open && !updates.open) {
+        e.preventDefault();
+        $("settings").click();
+        return;
+      }
       if (!e.target.closest("#matches")) return;
       if (e.key === "Escape") {
         $("route").focus();
@@ -1065,7 +1070,7 @@
       mapVisible = false;
       mapVisibility.disconnect();
       mapSize.disconnect();
-      $("version").disabled = busy || !versionInfo;
+      $("settings").disabled = $("version").disabled = busy || !versionInfo;
       const lock = busy ? "disabled" : "";
       const summary = $("asideSummary");
       if (snapshot && all.length) {
@@ -1157,9 +1162,27 @@
     const versionButton = $("version"), updates = $("updates");
     let savingPreference = false;
     let versionInfo, available = [], checking = false, installing = false, installed = "", updateMessage = "";
+    const updateInterval = 6 * 60 * 60 * 1000;
+    let updateTimer, lastAttempt = 0;
+    function scheduleUpdateCheck() {
+      clearTimeout(updateTimer);
+      if (!versionInfo?.Enabled || !versionInfo.Auto || versionInfo.Warning ||
+          savingPreference || checking || installing || installed) return;
+      const remaining = lastAttempt + updateInterval - Date.now();
+      // A suspended web view can miss its timer. Re-evaluate on wake without replaying missed checks.
+      if (!lastAttempt || remaining <= 0 || remaining > updateInterval) {
+        void checkUpdates();
+      } else {
+        updateTimer = setTimeout(scheduleUpdateCheck, remaining);
+      }
+    }
+    window.addEventListener("focus", scheduleUpdateCheck);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) scheduleUpdateCheck();
+    });
     function showVersion() {
       const latest = available[0]?.Version;
-      const current = versionInfo.Current ? "v" + versionInfo.Current : "开发版";
+      const current = versionInfo.Current ? "v" + versionInfo.Current : versionInfo.Warning ? "版本未知" : "开发版";
       versionButton.textContent = current + (installed ? " · 待重启" : latest ? " · 有新版" : "");
       versionButton.classList.toggle("available", !!latest || !!installed);
       $("runningVersion").textContent = "RouteCheck  ·  当前 " + current;
@@ -1167,24 +1190,28 @@
         : installing ? "正在下载并验证签名，请勿退出…"
         : installed ? "已安装 v" + installed + "，下次启动生效"
         : latest ? current + " → v" + latest + "　共 " + available.length + " 个版本"
-        : updateMessage || "本机版本记录";
+        : updateMessage || (versionInfo.Enabled ? "本次启动尚未检查" : "无法检查更新");
+      $("checkTime").textContent = lastAttempt ? "上次检查 " + new Date(lastAttempt).toLocaleString() : "";
+      $("historyTitle").textContent = latest ? "新版内容" : "更新记录";
       $("releaseList").innerHTML = (latest ? available : versionInfo.History).map(
         r => '<section><b>v' + esc(r.Version) + '</b><p>' + esc(r.Notes) + '</p></section>',
       ).join("");
       $("closeUpdates").textContent = latest && !installed ? "稍后再说" : "关闭";
       $("closeUpdates").disabled = installing;
-      $("checkUpdates").disabled = checking || installing || !versionInfo.Enabled;
+      $("checkUpdates").disabled = savingPreference || checking || installing || !versionInfo.Enabled;
       $("checkUpdates").hidden = !!installed;
       $("installUpdate").hidden = !latest || !!installed;
-      $("installUpdate").disabled = installing;
+      $("installUpdate").disabled = checking || installing || savingPreference;
       if (!savingPreference) $("checkOnLaunch").checked = versionInfo.Auto;
       $("checkOnLaunch").disabled = savingPreference || installing || !versionInfo.Enabled || !!versionInfo.Warning;
       $("updateHint").textContent = installed ? "先导出未保存的草稿，再按 ⌘Q 退出并重新打开 RouteCheck。"
         : versionInfo.Warning || (!versionInfo.Enabled ? "当前构建不支持应用内更新，或安装位置不可写。"
         : latest ? "安装后下次启动生效，不会自动退出或改动个人配置。"
-        : "仅从 GitHub 获取更新清单，不上传线路信息。下载和安装需手动确认。");
+        : "检查时不上传线路信息。");
     }
     async function checkUpdates() {
+      if (!versionInfo?.Enabled || checking || installing || installed || savingPreference) return;
+      clearTimeout(updateTimer);
       checking = true;
       updateMessage = "";
       available = [];
@@ -1195,31 +1222,40 @@
       } catch (e) {
         updateMessage = String(e.message || e);
       } finally {
+        lastAttempt = Date.now();
         checking = false;
         showVersion();
+        scheduleUpdateCheck();
         $("releaseList").scrollTop = 0;
       }
     }
-    versionButton.onclick = () => updates.showModal();
+    $("settings").onclick = versionButton.onclick = () => updates.showModal();
     updates.oncancel = e => { if (installing) e.preventDefault(); };
     $("closeUpdates").onclick = () => updates.close();
     $("checkUpdates").onclick = checkUpdates;
     $("checkOnLaunch").onchange = async e => {
       const input = e.target, enabled = input.checked;
       savingPreference = true;
-      input.disabled = true;
+      clearTimeout(updateTimer);
+      $("preferenceError").hidden = true;
+      showVersion();
       try {
         await updater("CheckOnLaunch", enabled);
         versionInfo.Auto = enabled;
+        if (enabled && !checking && !installed) lastAttempt = 0;
       } catch {
         input.checked = versionInfo.Auto;
-        $("updateHint").textContent = "无法保存偏好，请检查本机目录的写入权限。";
+        $("preferenceError").hidden = false;
+        $("preferenceError").textContent = "偏好保存失败，已恢复原设置。请检查本机目录的写入权限。";
       } finally {
         savingPreference = false;
-        input.disabled = installing || !versionInfo.Enabled || !!versionInfo.Warning;
+        showVersion();
+        scheduleUpdateCheck();
       }
     };
     $("installUpdate").onclick = async () => {
+      if (checking || installing || installed || !available.length || savingPreference) return;
+      clearTimeout(updateTimer);
       const target = available[0].Version;
       installing = true;
       showVersion();
@@ -1232,15 +1268,21 @@
       } finally {
         installing = false;
         showVersion();
+        scheduleUpdateCheck();
       }
     };
     async function loadVersion() {
-      versionInfo = await updater("Version");
+      try {
+        versionInfo = await updater("Version");
+      } catch {
+        versionInfo = { Current: "", History: [], Auto: false, Enabled: false, Warning: "无法读取版本信息，请重新打开 RouteCheck。" };
+      }
       $("updateIcon").src = document.querySelector("header img").src;
-      versionButton.disabled = busy;
+      $("settings").disabled = versionButton.disabled = busy;
       showVersion();
-      if (versionInfo.Auto && versionInfo.Enabled) await checkUpdates();
+      scheduleUpdateCheck();
     }
+    $("settingsThemes").append(document.querySelector("header .themeSwitch").cloneNode(true));
     const validThemes = new Set(["ocean", "violet", "amber"]);
     let themeTouched = false;
     let themeSave = Promise.resolve();

@@ -14,7 +14,7 @@
       <div class="identity">
         <img src="data:image/png;base64,ICON_DATA" alt="" width="26" height="26" />
         <b>RouteCheck</b>
-        <button id="version" title="版本与更新" aria-haspopup="dialog" disabled>版本信息</button>
+        <button id="version" title="设置与更新" aria-haspopup="dialog" disabled>版本信息</button>
       </div>
       <span class="grow"></span>
       <span class="headerNote">本地副本 · 不改运行线路</span>
@@ -23,6 +23,11 @@
         <button type="button" data-theme-opt="violet" aria-pressed="false"><span class="swatch" aria-hidden="true"></span>星夜紫</button>
         <button type="button" data-theme-opt="amber" aria-pressed="false"><span class="swatch" aria-hidden="true"></span>琥珀金</button>
       </div>
+      <button id="settings" title="设置 (⌘,)" aria-keyshortcuts="Meta+," type="button" aria-haspopup="dialog" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/>
+        </svg>设置
+      </button>
     </header>
     <main>
       <aside>
@@ -42,17 +47,32 @@
   <dialog id="updates" aria-labelledby="updateTitle">
     <div class="row">
       <img id="updateIcon" alt="" width="40" height="40" />
-      <div><h2 id="updateTitle">版本与更新</h2><p id="runningVersion" class="muted"></p></div>
-    </div>
-    <p id="updateStatus" role="status"></p>
-    <div id="releaseList" tabindex="0" aria-label="更新记录"></div>
-    <label><input type="checkbox" id="checkOnLaunch">启动时检查新版本</label>
-    <p class="muted" id="updateHint"></p>
-    <div class="row updateButtons">
+      <div class="grow"><h2 id="updateTitle">设置</h2><p id="runningVersion" class="muted"></p></div>
       <button id="closeUpdates">关闭</button>
-      <button id="checkUpdates">检查更新</button>
-      <button id="installUpdate" class="primary" hidden>下载并安装</button>
     </div>
+    <div class="settingsRow row">
+      <b class="grow">主题色</b>
+      <div id="settingsThemes"></div>
+    </div>
+    <section class="settingsCard" aria-labelledby="autoLabel">
+      <label class="row">
+        <b id="autoLabel" class="grow">自动检查新版本</b>
+        <input type="checkbox" role="switch" id="checkOnLaunch" aria-describedby="autoHelp">
+      </label>
+      <p id="autoHelp" class="muted">开启时立即检查。之后每次启动及运行期间每 6 小时检查一次。仅查询 GitHub 正式版，安装前需你确认。</p>
+      <p id="preferenceError" class="bad" role="alert" hidden></p>
+      <div class="settingsRow row">
+        <div class="grow">
+          <p id="updateStatus" role="status"></p>
+          <p id="checkTime" class="muted"></p>
+        </div>
+        <button id="checkUpdates">立即检查</button>
+        <button id="installUpdate" class="primary" hidden>下载并安装</button>
+      </div>
+      <p class="muted" id="updateHint"></p>
+    </section>
+    <h3 id="historyTitle">更新记录</h3>
+    <div id="releaseList" tabindex="0" aria-labelledby="historyTitle"></div>
   </dialog>
   <dialog id="modal"></dialog>
   <script>
