@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,5 +66,179 @@ func TestPreflightConnections(t *testing.T) {
 	}
 	if _, err := new(Service).Preflight(); err != stale {
 		t.Fatal("missing authorization check")
+	}
+}
+
+func TestHookDetection(t *testing.T) {
+	assertNoLeak := func(t *testing.T, detail string, forbidden ...string) {
+		t.Helper()
+		for _, f := range append([]string{"/", "~"}, forbidden...) {
+			if f != "" && strings.Contains(detail, f) {
+				t.Fatalf("HookDetail leaked %q: %q", f, detail)
+			}
+		}
+	}
+
+	// 1. Missing .claude dir
+	homeMissing := t.TempDir()
+	status, detail := checkClaudeHook(homeMissing)
+	if status != "missing" {
+		t.Fatalf("expected missing, got %q (%q)", status, detail)
+	}
+	assertNoLeak(t, detail, homeMissing)
+
+	// 2. .claude is a symlink -> unreadable
+	homeLinkDir := t.TempDir()
+	realDir := filepath.Join(homeLinkDir, "real")
+	if err := os.MkdirAll(realDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, filepath.Join(homeLinkDir, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	status, detail = checkClaudeHook(homeLinkDir)
+	if status != "unreadable" {
+		t.Fatalf("expected unreadable for symlinked .claude, got %q", status)
+	}
+	assertNoLeak(t, detail, homeLinkDir, realDir)
+
+	// 3. settings.json is a symlink -> unreadable
+	homeLinkFile := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(homeLinkFile, ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	targetFile := filepath.Join(homeLinkFile, "secret.json")
+	if err := os.WriteFile(targetFile, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(targetFile, filepath.Join(homeLinkFile, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	status, detail = checkClaudeHook(homeLinkFile)
+	if status != "unreadable" {
+		t.Fatalf("expected unreadable for symlinked settings.json, got %q", status)
+	}
+	assertNoLeak(t, detail, homeLinkFile, targetFile)
+
+	// 4. FIFO -> unreadable
+	homeFIFO := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(homeFIFO, ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(filepath.Join(homeFIFO, ".claude", "settings.json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	status, detail = checkClaudeHook(homeFIFO)
+	if status != "unreadable" {
+		t.Fatalf("expected unreadable for FIFO, got %q", status)
+	}
+
+	// 5. Oversized (> 256 KiB) -> unreadable
+	homeBig := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(homeBig, ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	big := strings.Repeat(" ", (256<<10)+10)
+	if err := os.WriteFile(filepath.Join(homeBig, ".claude", "settings.json"), []byte(big), 0600); err != nil {
+		t.Fatal(err)
+	}
+	status, detail = checkClaudeHook(homeBig)
+	if status != "unreadable" {
+		t.Fatalf("expected unreadable for oversized file, got %q", status)
+	}
+
+	// 6. Fake / async / disabled / suffix-spoof commands -> missing
+	homeFake := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(homeFake, ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fakeJSON := `{
+		"hooks": {
+			"UserPromptSubmit": [{
+				"hooks": [
+					{"type": "command", "command": "echo preflight.py"},
+					{"type": "command", "command": "/usr/bin/python3 -I \"$HOME/.claude/hooks/preflight.py\"", "async": true},
+					{"type": "command", "command": "/usr/bin/python3 -I \"$HOME/.claude/hooks/preflight.py\"", "enabled": false},
+					{"type": "command", "command": "/usr/bin/python3 -I \"$HOME/.claude/hooks/preflight.py\"", "disabled": true},
+					{"type": "", "command": "/usr/bin/python3 -I \"$HOME/.claude/hooks/preflight.py\""},
+					{"type": "command", "command": "/usr/bin/python3 -I \"$HOME/.claude/hooks/not-preflight.py\""},
+					{"type": "command", "command": "python3 -c \"preflight.py\""},
+					{"type": "command", "command": "python3 -cpass preflight.py"}
+				]
+			}]
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(homeFake, ".claude", "settings.json"), []byte(fakeJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	status, detail = checkClaudeHook(homeFake)
+	if status != "missing" {
+		t.Fatalf("expected missing for fake commands, got %q (%q)", status, detail)
+	}
+	assertNoLeak(t, detail, "not-preflight.py", "echo", homeFake)
+
+	// 6b. disableAllHooks: true -> missing (not installed)
+	homeDisabled := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(homeDisabled, ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	disabledJSON := `{"disableAllHooks": true, "hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/usr/bin/python3 -I \"$HOME/.claude/hooks/network-check.py\" || exit 2"}]}]}}`
+	if err := os.WriteFile(filepath.Join(homeDisabled, ".claude", "settings.json"), []byte(disabledJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	status, detail = checkClaudeHook(homeDisabled)
+	if status != "missing" {
+		t.Fatalf("expected missing when disableAllHooks=true, got %q (%q)", status, detail)
+	}
+	assertNoLeak(t, detail, homeDisabled)
+
+	// 6c. Top-level null / hooks.UserPromptSubmit: null -> unreadable
+	for _, badJSON := range []string{`null`, `{"hooks": null}`, `{"hooks": {"UserPromptSubmit": null}}`} {
+		homeNull := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(homeNull, ".claude"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(homeNull, ".claude", "settings.json"), []byte(badJSON), 0600); err != nil {
+			t.Fatal(err)
+		}
+		status, detail = checkClaudeHook(homeNull)
+		if status != "unreadable" {
+			t.Fatalf("expected unreadable for %s, got %q (%q)", badJSON, status, detail)
+		}
+		assertNoLeak(t, detail, homeNull)
+	}
+
+	// 7. Valid preflight.py and network-check.py commands -> installed
+	for _, cmd := range []string{
+		`/usr/bin/python3 -I "$HOME/.claude/hooks/network-check.py" || exit 2`,
+		`python3 ~/.claude/hooks/preflight.py`,
+	} {
+		homeOK := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(homeOK, ".claude"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		okJSON, _ := json.Marshal(map[string]any{
+			"hooks": map[string]any{
+				"UserPromptSubmit": []any{
+					map[string]any{
+						"hooks": []any{
+							map[string]any{
+								"type":    "command",
+								"command": cmd,
+								"timeout": 18,
+							},
+						},
+					},
+				},
+			},
+		})
+		if err := os.WriteFile(filepath.Join(homeOK, ".claude", "settings.json"), okJSON, 0600); err != nil {
+			t.Fatal(err)
+		}
+		status, detail = checkClaudeHook(homeOK)
+		if status != "installed" {
+			t.Fatalf("expected installed for %q, got %q (%q)", cmd, status, detail)
+		}
+		assertNoLeak(t, detail, cmd, "network-check.py", "preflight.py", homeOK)
 	}
 }

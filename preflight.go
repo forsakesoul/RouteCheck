@@ -3,6 +3,9 @@ package main
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
+	"golang.org/x/sys/unix"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,6 +28,7 @@ type guardView struct {
 	History                       []submission
 	Connections                   []string
 	HistoryIssue, ConnectionIssue string
+	HookStatus, HookDetail        string
 }
 
 var submissionName = regexp.MustCompile(`^[0-9]{19}-[0-9]+\.json$`)
@@ -126,6 +130,196 @@ func (data guardConnections) lines() []string {
 	return lines
 }
 
+func checkClaudeHook(homeDir string) (string, string) {
+	if strings.TrimSpace(homeDir) == "" {
+		return "unreadable", "本机配置文件不可读或格式异常"
+	}
+	claudeDir := filepath.Join(homeDir, ".claude")
+	dirfd, err := unix.Open(claudeDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return "missing", "未检测到提交预检 Hook 配置"
+		}
+		return "unreadable", "本机配置文件不可读或格式异常"
+	}
+	defer unix.Close(dirfd)
+
+	fd, err := unix.Openat(dirfd, "settings.json", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return "missing", "未检测到提交预检 Hook 配置"
+		}
+		return "unreadable", "本机配置文件不可读或格式异常"
+	}
+	f := os.NewFile(uintptr(fd), "settings.json")
+	defer f.Close()
+
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil || (st.Mode&unix.S_IFMT) != unix.S_IFREG || st.Size > 256<<10 {
+		return "unreadable", "本机配置文件不可读或格式异常"
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 256<<10+1))
+	if err != nil || len(raw) > 256<<10 {
+		return "unreadable", "本机配置文件不可读或格式异常"
+	}
+
+	var top map[string]json.RawMessage
+	if json.Unmarshal(raw, &top) != nil || top == nil {
+		return "unreadable", "本机配置文件不可读或格式异常"
+	}
+	if rawDisable, ok := top["disableAllHooks"]; ok {
+		var disabled bool
+		if json.Unmarshal(rawDisable, &disabled) != nil {
+			return "unreadable", "本机配置文件不可读或格式异常"
+		}
+		if disabled {
+			return "missing", "Hook 已被全局禁用，未启用提交预检"
+		}
+	}
+	rawHooks, ok := top["hooks"]
+	if !ok {
+		return "missing", "未检测到提交预检 Hook 配置"
+	}
+	var hooksMap map[string]json.RawMessage
+	if json.Unmarshal(rawHooks, &hooksMap) != nil || hooksMap == nil {
+		return "unreadable", "本机配置文件不可读或格式异常"
+	}
+	rawUPS, ok := hooksMap["UserPromptSubmit"]
+	if !ok {
+		return "missing", "未检测到提交预检 Hook 配置"
+	}
+	var rawGroups []json.RawMessage
+	if json.Unmarshal(rawUPS, &rawGroups) != nil || rawGroups == nil {
+		return "unreadable", "本机配置文件不可读或格式异常"
+	}
+	type hookEntry struct {
+		Type     string `json:"type"`
+		Command  string `json:"command"`
+		Async    bool   `json:"async"`
+		Enabled  *bool  `json:"enabled"`
+		Disabled bool   `json:"disabled"`
+		Timeout  int    `json:"timeout"`
+	}
+	var groups []struct {
+		Hooks []hookEntry `json:"hooks"`
+	}
+	if json.Unmarshal(rawUPS, &groups) != nil {
+		return "unreadable", "本机配置文件不可读或格式异常"
+	}
+	for _, group := range groups {
+		for _, h := range group.Hooks {
+			if h.Async || h.Disabled || (h.Enabled != nil && !*h.Enabled) || h.Type != "command" {
+				continue
+			}
+			if isPreflightHookCommand(h.Command) {
+				if h.Timeout > 0 && h.Timeout != 18 {
+					return "installed", "已检测到提交预检 Hook 配置（建议超时设为 18 秒；仅检测配置存在，不保证实际触发）"
+				}
+				return "installed", "已检测到提交预检 Hook 配置（仅检测配置存在，不保证实际触发）"
+			}
+		}
+	}
+	return "missing", "未检测到提交预检 Hook 配置"
+}
+
+func isPreflightHookCommand(cmd string) bool {
+	s := strings.TrimSpace(cmd)
+	if s == "" {
+		return false
+	}
+	if idx := strings.Index(s, "||"); idx >= 0 {
+		tail := strings.Fields(strings.TrimSpace(s[idx+2:]))
+		if len(tail) != 2 || tail[0] != "exit" || tail[1] != "2" {
+			return false
+		}
+		s = strings.TrimSpace(s[:idx])
+	}
+	if strings.ContainsAny(s, ";|\n\r&`") {
+		return false
+	}
+	args, ok := splitShellWords(s)
+	if !ok || len(args) == 0 {
+		return false
+	}
+	i := 0
+	if filepath.Base(args[0]) == "env" {
+		i++
+		if i >= len(args) {
+			return false
+		}
+	}
+	exe := filepath.Base(args[i])
+	if exe == "python3" || exe == "python" {
+		i++
+		for i < len(args) && strings.HasPrefix(args[i], "-") {
+			switch args[i] {
+			case "-I", "-u", "-B", "-E", "-s", "-S":
+				i++
+			default:
+				return false
+			}
+		}
+		if i >= len(args) {
+			return false
+		}
+		base := filepath.Base(args[i])
+		return base == "preflight.py" || base == "network-check.py"
+	}
+	base := filepath.Base(args[i])
+	return base == "preflight.py" || base == "network-check.py"
+}
+
+func splitShellWords(s string) ([]string, bool) {
+	var args []string
+	var cur strings.Builder
+	inToken := false
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+				continue
+			}
+			if quote == '"' && c == '\\' && i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		switch c {
+		case ' ', '\t':
+			if inToken {
+				args = append(args, cur.String())
+				cur.Reset()
+				inToken = false
+			}
+		case '"', '\'':
+			quote = c
+			inToken = true
+		case '\\':
+			if i+1 >= len(s) {
+				return nil, false
+			}
+			i++
+			cur.WriteByte(s[i])
+			inToken = true
+		default:
+			cur.WriteByte(c)
+			inToken = true
+		}
+	}
+	if quote != 0 {
+		return nil, false
+	}
+	if inToken {
+		args = append(args, cur.String())
+	}
+	return args, true
+}
+
 func (v *Service) PreflightTemplate() string { return preflightTemplate }
 
 func (v *Service) Preflight() (guardView, error) {
@@ -136,6 +330,8 @@ func (v *Service) Preflight() (guardView, error) {
 		return guardView{}, stale
 	}
 	var view guardView
+	home, _ := os.UserHomeDir()
+	view.HookStatus, view.HookDetail = checkClaudeHook(home)
 	view.readHistory(filepath.Join(v.dir, "preflight"))
 	var data guardConnections
 	_, _, socket, err := clientPaths(ctx)
