@@ -34,6 +34,7 @@
 - macOS 13 及以上，支持 Apple 芯片和 Intel。将 Clash Verge Rev 保留原名放在「应用程序」，启动内核并选择规则模式。
 - 只读导入和预览不会切换线路。Check 通过隔离内核访问[两个检测地址](docs/guide.md#数据与网络访问)，不向模型发送请求。实际切换仍在代理客户端操作。
 - Claude 提交预检需[手动配置](docs/guide.md#claude-提交预检)，应用不会自动安装 Hook。
+- 可在 **预检与连接** 中单独启用[系统防护](docs/guide.md#系统防护)。Clash 离线时，macOS PF 可限制两个已知 Anthropic 网段的新连接。需要管理员授权，影响全机。
 
 ## 安装
 

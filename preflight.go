@@ -229,7 +229,8 @@ func isPreflightHookCommand(cmd string) bool {
 	}
 	if idx := strings.Index(s, "||"); idx >= 0 {
 		tail := strings.Fields(strings.TrimSpace(s[idx+2:]))
-		if len(tail) != 2 || tail[0] != "exit" || tail[1] != "2" {
+		if strings.TrimSpace(s[idx+2:]) != `{ echo "Claude 网络预检失败或不可用，本次提交已取消。" >&2; exit 2; }` &&
+			(len(tail) != 2 || tail[0] != "exit" || tail[1] != "2") {
 			return false
 		}
 		s = strings.TrimSpace(s[:idx])

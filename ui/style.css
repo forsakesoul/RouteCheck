@@ -1650,6 +1650,9 @@
       border: 1px solid #6f3542;
       color: #ff929c;
     }
+    .firewall { margin: 14px 0; padding: 12px; border: 1px solid var(--btn-border); border-radius: 10px; }
+    .firewall summary { cursor: pointer; font-weight: 600; }
+    .firewall .pf-result { color: var(--blue); margin: 8px 0 0; }
     .copy-bar {
       display: flex;
       align-items: center;

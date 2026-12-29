@@ -870,7 +870,7 @@
     const guardStages = [
       ["local","Claude 代理与 API 入口"], ["system","系统代理"], ["zone","系统时区"],
       ["git","Git 代理"], ["npm","npm 代理"], ["routes","TUN、DNS 与分流"],
-      ["-4","IPv4 探测"], ["-6","IPv6 探测"], ["guard","专用代理探测"], ["recheck","复核分流"],
+      ["-4","IPv4 探测"], ["-6","IPv6 探测"], ["guard","代理复核（旧版为专用入口）"], ["recheck","复核分流"],
     ];
     const guardStatus = {passed:"通过", blocked:"拦截", running:"检查中", unknown:"结果未知"};
     const guardReasons = {mismatch:"与预期设置不符", command:"检查命令失败", controller:"无法核对内核",
@@ -934,11 +934,41 @@
         prevFocus?.focus?.();
       }
     }
+    function firewallPanel(canEnable) {
+      return `<details class="firewall"><summary>系统防护 · 阻止 Claude API 网段直连</summary>
+        <p>Clash 退出时，自动续写和重试可能跳过提交预检。启用后，macOS PF 会阻止整台 Mac 从指定 TUN 以外的接口新连 160.79.104.0/23 和 2607:6bc0::/32。所有应用均受影响。</p>
+        <p class="muted">仅覆盖这两个网段，不保证切断已有连接、阻止其他地址或验证最终出口。退出应用后规则保留，重启系统或重载 PF 后需重新核对。更换 TUN 接口前请暂停任务。</p>
+        <div class="copy-bar">
+          ${canEnable ? '<button type="button" data-pf="enable">启用网段防护</button>' : ''}
+          <button type="button" data-pf="status">核对规则</button>
+          <button type="button" data-pf="disable">移除防护</button>
+        </div>
+        <p role="status" class="pf-result">尚未核对。每项操作均需管理员确认。</p>
+      </details>`;
+    }
+    document.addEventListener("click", async event => {
+      const button = event.target.closest("button[data-pf]");
+      if (!button || !event.isTrusted || button.disabled) return;
+      const panel = button.closest(".firewall");
+      const result = panel.querySelector(".pf-result");
+      const buttons = panel.querySelectorAll("button");
+      buttons.forEach(b => b.disabled = true);
+      result.textContent = "等待系统确认…";
+      try {
+        const info = await call("Firewall", button.dataset.pf);
+        result.textContent = new Date().toLocaleTimeString() + " · " + info;
+      } catch (e) {
+        result.textContent = String(e);
+      } finally {
+        buttons.forEach(b => b.disabled = false);
+      }
+    });
     function showGuard() {
       present("Claude Code · 提交预检", `
         <section id="guardPanel">
           <p class="muted">手动提交触发。通过仅代表允许继续，不代表服务端已收到请求。关闭面板即停止每 2 秒刷新。</p>
           <div id="guardHook" class="hook-banner missing" hidden></div>
+          ${firewallPanel(true)}
           <h3>本机记录 · 最近 50 次</h3>
           <select aria-label="选择预检记录" id="guardHistory"></select>
           <p id="guardIssue" class="bad"></p>
@@ -947,7 +977,7 @@
           <div id="guardLive"></div>
           <p class="muted">最多显示 20 条匹配域名的连接，包含其他应用。短连接可能错过，复用连接无法逐条对应提交。</p>
           <details><summary>内置规则与 Hook 源码</summary>
-            <p>核对专用回环代理、系统代理、时区、Git 和 npm，再检查规则模式、TUN、DNS 劫持、VLESS 节点、Claude 域名和 AS399358。三路并行查询检测站，要求固定 IP、美国、WARP 关闭，最后复核分流。IPv6 探测不保证远端出口是 IPv6。</p>
+            <p>纯 TUN 模板要求无显式代理，核对 API 入口、系统代理、时区、Git 和 npm，再检查规则模式、TUN、DNS 劫持、VLESS 节点、Claude 域名和 AS399358。IPv4 和 IPv6 并行查询检测站，要求固定 IP、美国、WARP 关闭，最后复核分流。IPv6 探测不保证远端出口是 IPv6。</p>
             <p>模板需保存为 Hook 片段所指的 <code>network-check.py</code>，并填写 TARGET、ADDRESS 和 ZONE。查看不会安装脚本或改变当前规则。</p>
             <div class="copy-bar">
               <button type="button" id="copyScript">一键复制 preflight.py</button>
@@ -1072,7 +1102,7 @@
       if (!snapshot) {
         $("view").inert = false;
         $("view").innerHTML =
-          `<div class="article-scroll"><div class="gate"><span class="pill">RouteCheck　 /　 本机授权</span><h1>从本机导入线路</h1><p>允许本次会话只读访问本机的生成配置和 Mihomo 接口，用于解析节点、中转、分流和 DNS。点击「已有连接」或打开「预检与连接」才读取活动连接。后者还会读取本机脱敏预检记录，并只读检查 ~/.claude/settings.json 的 Hook 配置，关闭面板停止刷新。不会修改系统代理、订阅或正在使用的线路。</p><p>选择候选线路只生成草稿。单独确认 Check 后，才会在隔离内核使用所选节点的连接参数。不会向 Claude、Codex 或 AGY 发送业务请求。</p><p>个人配置保存在本机，退出应用或手动撤销后停止读取。</p><button ${lock} class="primary" onclick="authorize()">${busy ? "读取中…" : "允许本次只读导入"}</button> <button onclick="revoke()">暂不允许</button></div></div>`;
+          `<div class="article-scroll"><div class="gate"><span class="pill">RouteCheck　 /　 本机授权</span><h1>从本机导入线路</h1><p>允许本次会话只读访问本机的生成配置和 Mihomo 接口，用于解析节点、中转、分流和 DNS。点击「已有连接」或打开「预检与连接」才读取活动连接。后者还会读取本机脱敏预检记录，并只读检查 ~/.claude/settings.json 的 Hook 配置，关闭面板停止刷新。不会修改系统代理、订阅或正在使用的线路。</p><p>选择候选线路只生成草稿。单独确认 Check 后，才会在隔离内核使用所选节点的连接参数。不会向 Claude、Codex 或 AGY 发送业务请求。</p><p>个人配置保存在本机，退出应用或手动撤销后停止读取。</p><button ${lock} class="primary" onclick="authorize()">${busy ? "读取中…" : "允许本次只读导入"}</button> <button onclick="revoke()">暂不允许</button>${firewallPanel(false)}</div></div>`;
         return;
       }
       const s = state(),

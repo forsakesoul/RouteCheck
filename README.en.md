@@ -34,6 +34,7 @@ Moving to another Mac? Export the apps, node names and conditions as YAML and im
 - macOS 13 or later on Apple silicon or Intel. Keep Clash Verge Rev in Applications under its original name, start the core and select Rule mode.
 - Read-only import and preview leave live traffic unchanged. Check uses an isolated core to contact [two test endpoints](docs/guide.md#数据与网络访问) without sending model requests. Switch routes in your proxy client.
 - Claude preflight requires [manual setup](docs/guide.md#claude-提交预检). RouteCheck never installs the hook automatically.
+- Optional [macOS PF rules](docs/guide.md#系统防护) restrict new connections to two Anthropic networks to the selected TUN interface, including automatic retries. Enabling them requires administrator approval and affects all apps.
 
 ## Install
 

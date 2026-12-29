@@ -31,9 +31,11 @@ if sys.argv[3]!="setup":
     for key in ["local","system","zone","git","npm","routes"]:
         exec("def "+key+"(): pass",m)
     def trace(family):
-        if family=="guard" and sys.argv[3] in ("block","unwritable"):
+        if family=="-6" and sys.argv[3] in ("block","unwritable"):
             m["block"]("sensitive-value")
     m["trace"]=trace
+    m["os"].environ.clear()
+    m["ROOT"]=m["LOG"].parent
 m["main"]()
 `, script, log, mode)
 		cmd.Stdin = strings.NewReader("sensitive-prompt")
@@ -212,6 +214,7 @@ func TestHookDetection(t *testing.T) {
 	for _, cmd := range []string{
 		`/usr/bin/python3 -I "$HOME/.claude/hooks/network-check.py" || exit 2`,
 		`python3 ~/.claude/hooks/preflight.py`,
+		`/usr/bin/python3 -I "$HOME/.claude/hooks/network-check.py" || { echo "Claude 网络预检失败或不可用，本次提交已取消。" >&2; exit 2; }`,
 	} {
 		homeOK := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(homeOK, ".claude"), 0700); err != nil {
@@ -240,5 +243,43 @@ func TestHookDetection(t *testing.T) {
 			t.Fatalf("expected installed for %q, got %q (%q)", cmd, status, detail)
 		}
 		assertNoLeak(t, detail, cmd, "network-check.py", "preflight.py", homeOK)
+	}
+}
+
+func TestPureTunFailClosed(t *testing.T) {
+	for _, tc := range []struct{ mode, stage, reason string }{
+		{"offline", "routes", "controller"}, {"staleProxy", "local", "mismatch"}, {"afterProbe", "recheck", "controller"},
+	} {
+		log := filepath.Join(t.TempDir(), "history")
+		cmd := exec.Command("/usr/bin/python3", "-I", "-c", `
+import runpy,sys
+m=runpy.run_path("preflight.py")["main"].__globals__
+m["os"].environ.clear()
+m["ROOT"]=m["LOG"]=m["Path"](sys.argv[1])
+m["SOCK"]=str(m["ROOT"]/"missing.sock")
+m["TARGET"]=m["ADDRESS"]=m["ZONE"]="fixture"
+if sys.argv[2]=="staleProxy":
+    m["os"].environ["https_proxy"]="http://127.0.0.1:18763"
+for name in ["system","zone","git","npm"]:
+    exec("def "+name+"(): pass",m)
+if sys.argv[2]=="afterProbe":
+    def first():
+        m["routes"]=original
+    original=m["routes"]
+    first.__name__="routes"
+    m["routes"]=first
+    m["trace"]=lambda family: None
+else:
+    m["trace"]=lambda family: sys.exit(42)
+m["main"]()
+`, log, tc.mode)
+		if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 2 {
+			t.Fatalf("%s: %v", tc.mode, err)
+		}
+		var v guardView
+		v.readHistory(log)
+		if len(v.History) != 1 || v.History[0].Steps[tc.stage] != [2]string{"blocked", tc.reason} {
+			t.Fatal(tc.mode, v)
+		}
 	}
 }

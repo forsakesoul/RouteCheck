@@ -14,8 +14,6 @@ import socket
 import subprocess
 import sys
 
-GUARD = "http://127.0.0.1:18763"
-LOCAL_ONLY = "localhost,127.0.0.1,::1"
 TARGET = ""
 ADDRESS = ""
 ZONE = ""
@@ -110,6 +108,8 @@ def get(path):
         if response.status != 200:
             block("无法核对 Clash", "controller")
         return json.load(response)
+    except (OSError, http.client.HTTPException, ValueError):
+        block("无法连接或读取 Clash 内核", "controller")
     finally:
         client.close()
 
@@ -150,16 +150,15 @@ def routes():
 def local():
     if not TARGET or not ADDRESS or not ZONE:
         block("请先填写固定节点、出口 IPv4 和时区", "setup")
-    # 只允许当前 Claude 进程和用户设置中出现这个回环入口。其他代理或绕行配置均拦截。
-    expected = {"HTTPS_PROXY": GUARD, "https_proxy": GUARD, "NO_PROXY": LOCAL_ONLY, "no_proxy": LOCAL_ONLY}
-    for env in (os.environ, json.loads((ROOT / "settings.json").read_text())["env"]):
-        if any(env.get(k) != value for k, value in expected.items()):
-            block("专用代理未加载或被覆盖，请重启 Claude Code")
+    check_proxy_absent()
+
+
+def check_proxy_absent():
     keys = {"http_proxy", "https_proxy", "no_proxy", "all_proxy", "anthropic_base_url", "anthropic_proxy",
             "claude_code_use_bedrock", "claude_code_use_vertex", "claude_code_use_foundry"}
     for env in (os.environ, *(json.loads(p.read_text()).get("env", {}) for p in
                            (ROOT/"settings.json", ROOT/"settings.local.json") if p.exists())):
-        if any(k.lower() in keys and v and expected.get(k) != v for k, v in env.items()):
+        if any(k.lower() in keys and v for k, v in env.items()):
             block("检测到代理或 API 入口覆盖")
 
 
@@ -186,9 +185,7 @@ def npm():
 
 
 def trace(family):
-    # 原有两条 TUN 出口检查保留，第三条通过 Claude 实际使用的 CONNECT 入口。
-    path = ["--proxy", GUARD, "--noproxy", ""] if family == "guard" else [family, "--noproxy", "*"]
-    raw = run("/usr/bin/curl", "-q", *path, "-fsS", "--max-time", "5",
+    raw = run("/usr/bin/curl", "-q", family, "--noproxy", "*", "-fsS", "--max-time", "5",
               "--max-filesize", "8192", TRACE)
     fields = dict(line.split("=", 1) for line in raw.splitlines() if "=" in line)
     if any(fields.get(k) != v for k, v in {"ip": ADDRESS, "loc": "US", "warp": "off"}.items()):
@@ -199,10 +196,11 @@ def main():
     begin()
     for check in (local, system, zone, git, npm, routes):
         step(check.__name__, check)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = [pool.submit(step, family, trace, family) for family in ("-4", "-6", "guard")]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(step, family, trace, family) for family in ("-4", "-6")]
         for job in jobs:
             job.result()
+    step("guard", check_proxy_absent)
     step("recheck", routes)
     record("decision", "passed")
 

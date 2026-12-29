@@ -118,11 +118,22 @@
 
 展开 **内置规则与 Hook 源码** 可查看或复制 [预检脚本](../preflight.py)。应用不会自动安装。它针对 macOS、Clash Verge 和固定美国 IPv4 出口。接入前请核对以下条件。
 
-1. 本机需要系统 Python 3、Git 和脚本中指定路径的 Node、npm。填入固定 VLESS 节点名 `TARGET`、出口 IPv4 `ADDRESS` 和 IANA 时区 `ZONE`。确保本机已配置仅监听回环的专用 HTTP 入口 `claude-code-guard`，端口 18763，固定到同一节点。
-2. Claude 用户设置和运行环境都要有大小写两套 HTTPS_PROXY、NO_PROXY，分别等于源码中的 GUARD 和 LOCAL_ONLY。检查系统代理、Git、npm、规则模式、TUN、DNS 劫持、域名和 AS399358。脚本会并行通过 IPv4、IPv6 和专用入口访问 `https://ip-check-origin.leeguoo.com/cdn-cgi/trace`，要求 IP 一致、US、WARP 关闭，再复核分流。IPv6 探测可经代理转换为 IPv4。
+1. 本机需要系统 Python 3、Git 和脚本中指定路径的 Node、npm。填入固定 VLESS 节点名 `TARGET`、出口 IPv4 `ADDRESS` 和 IANA 时区 `ZONE`。内置模板适用于纯 TUN，不需要专用回环代理。
+2. 清除 Claude 用户设置和运行环境中的显式代理变量（含 NO_PROXY）及 API 入口覆盖。脚本检查系统代理、Git、npm、规则模式、TUN、DNS 劫持、域名和 AS399358。并行通过 IPv4 和 IPv6 访问 `https://ip-check-origin.leeguoo.com/cdn-cgi/trace`，要求 IP 一致、US、WARP 关闭，再复核代理和分流。IPv6 探测可经代理转换为 IPv4。旧记录里的代理复核阶段代表专用入口探测。
 3. 先备份并在本机核对脚本。接入时保留其他 Hook，在 Claude Code 的 UserPromptSubmit 添加同步命令 `/usr/bin/python3 -I "$HOME/.claude/hooks/network-check.py" || exit 2`，超时设为 18 秒。脚本本身限时 12 秒。配置不匹配会阻止手动提交。自动续跑、重试和每次底层 API 调用不一定触发这个事件。
 
 Hook 独立运行，即使未打开 RouteCheck 也会记录。最近 50 次结果存放在 `~/Library/Application Support/RouteCheck/preflight`，只含格式版本、时间、耗时、阶段、状态和原因代号，不读取提示词，不保存凭据、节点、IP 或完整错误。记录不随 YAML 导出。记录失败不改变原有判定，进程被中断可能只留下未完成的记录。撤销应用读取授权不会卸载 Hook。
+
+### 系统防护
+
+例如，Claude Code 正等待一个工具执行完成，期间 Clash 退出。工具返回后，模型可能自动续写。即使新提交被 Hook 拦截，续写也可能尝试连接。需要提前启用 macOS PF 网段防护才能覆盖这类新连接。
+
+1. 暂停正在运行的任务，确认 TUN 和分流正常。在 **Claude → 预检与连接 → 系统防护** 点 **启用网段防护**。逐次确认操作并按系统提示授权。只读导入、打开面板和安装 Hook 都不会自动启用 PF。
+2. 点 **核对规则**。确认当前接口与 Clash TUN 一致后再开始任务。核对只读取当时的 PF 状态和两条规则，不做真实断网试验。若提示未确认，请暂停任务。
+3. 退出 RouteCheck 或 Clash 后规则仍保留。重启 Mac、重载 PF 或切换 TUN 后重新核对。接口变化时暂停任务，先移除再重新启用。Clash 无法启动时，可以在 RouteCheck 的初始授权页直接核对或移除防护。
+4. 移除只清理 `com.apple/000.RouteCheck` 中与记录一致的两条规则，并释放自己的 PF 引用。不会重载主规则集、清空连接状态或关闭其他程序的 PF。若规则被其他程序改写，拒绝清空。卸载前请先移除。
+
+**影响范围**　规则针对整台 Mac 的所有应用。禁止从指定 TUN 以外的接口新连 `160.79.104.0/23` 和 `2607:6bc0::/32`。未覆盖其他 IP、DNS、第三方 API、其他代理中转或已建立的 PF 状态。规则按接口名判断，无法判断接口被复用或 TUN 内部最终选了哪个出口。其他 PF 规则也可能影响结果。启用 PF 会使系统中已有的其他规则生效。它不能保证所有 Claude 请求都经过指定节点。
 
 ## 数据与网络访问
 
