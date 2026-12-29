@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"github.com/egoist/mygo"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -88,6 +89,7 @@ type Updates struct {
 	pending      *release.Manifest
 	installed    string
 	installing   atomic.Bool
+	transfer     transfer
 }
 
 type VersionInfo struct {
@@ -142,6 +144,10 @@ func updateFailure(stage string, err error) error {
 	reason := "请检查网络或稍后重试"
 	var network net.Error
 	switch {
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		reason = "下载内容不完整，请重试"
+	case errors.Is(err, errStalled):
+		reason = "连续 45 秒未收到数据，请检查网络后重试"
 	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout():
 		reason = "请求超时，请稍后重试"
 	case errors.Is(err, os.ErrPermission):
@@ -217,9 +223,22 @@ func (u *Updates) Install(ctx context.Context, version string) error {
 	u.pending = nil
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	if err := installRelease(ctx, up, u.current); err != nil {
-		return updateFailure("安装更新", err)
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	u.transfer.begin(up.Size, stop)
+	go u.watchDownload(ctx, u.Progress().ID)
+	if err := installRelease(ctx, up, u.current, &u.transfer); err != nil {
+		phase := u.Progress().Stage
+		u.transfer.stage("已停止")
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
+		if errors.Is(err, errDownloadCanceled) {
+			return errDownloadCanceled
+		}
+		return updateFailure(phase, err)
 	}
+	u.transfer.stage("安装完成")
 	u.installed = version
 	return nil
 }

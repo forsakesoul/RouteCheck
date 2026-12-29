@@ -1,6 +1,10 @@
 """UserPromptSubmit only. Never reads prompt text or forwards user credentials."""
 import concurrent.futures
+import contextlib
+import fcntl
+import hashlib
 import http.client
+import stat
 import json
 import os
 from pathlib import Path
@@ -23,6 +27,8 @@ SOCK = "/var/run/clash-verge-service/users/%d/verge-mihomo.sock" % os.getuid()
 
 
 LOG = Path.home() / "Library/Application Support/RouteCheck/preflight"
+CACHE_NS = 30_000_000_000
+PROFILE = Path.home() / "Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml"
 state = {}
 lock = threading.Lock()
 worker = threading.local()
@@ -71,10 +77,11 @@ def step(stage, fn, *args):
     worker.stage = stage
     record(stage, "running")
     try:
-        fn(*args)
+        result = fn(*args)
     except Exception:
         block("检查无法完成", "error")
     record(stage, "passed")
+    return result
 
 
 def block(message, reason="mismatch"):
@@ -119,9 +126,10 @@ def routes():
     tun = cfg.get("tun", {})
     if cfg.get("mode") != "rule" or not tun.get("enable") or "any:53" not in tun.get("dns-hijack", []):
         block("请检查 Clash 规则模式、TUN 和 DNS 劫持", "tun")
-    if get("/proxies/" + quote(TARGET, safe="")).get("type", "").lower() != "vless":
+    node = get("/proxies/" + quote(TARGET, safe=""))
+    if node.get("type", "").lower() != "vless":
         block("固定出口缺失或类型变化", "node")
-    rules = get("/rules")["rules"]
+    rules = [r for r in get("/rules")["rules"] if not (r.get("extra") or {}).get("disabled")]
     for host in ("api.anthropic.com", "anthropic.com", "claude.ai", "claude.com",
                  "claudeusercontent.com", "clau.de", "ip-check-origin.leeguoo.com"):
         covered = False
@@ -143,7 +151,7 @@ def routes():
         if r["type"] in ("Match", "GeoIP"):
             break
         if r["type"] == "IPASN" and str(r["payload"]) == "399358" and r["proxy"] == TARGET:
-            return
+            return route_key(cfg, node, rules)
     block("缺少 AS399358 规则", "asn")
 
 
@@ -192,16 +200,123 @@ def trace(family):
         block(family + " 出口 IP、地区或 WARP 不匹配")
 
 
+def route_key(cfg, node, rules):
+    # Exclude volatile Mihomo hit counters, latency samples and probe timestamps.
+    chain = []
+    while True:
+        chain.append([node.get(k) for k in ("name", "id", "type", "now", "dialer-proxy", "interface", "alive")])
+        hop = node.get("now") or node.get("dialer-proxy")
+        if not hop:
+            break
+        if len(chain) >= 8 or any(part[0] == hop for part in chain):
+            block("无法确认中转链路", "node")
+        node = get("/proxies/" + quote(hop, safe=""))
+    try:
+        network = subprocess.check_output(["/usr/sbin/scutil", "--nwi"], timeout=1, stdin=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL).decode()
+        default = subprocess.check_output(["/sbin/route", "-n", "get", "default"], timeout=1,
+                                          stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).decode()
+        gateways = re.findall(r"^\s*(?:gateway|interface):\s*(\S+)", default, re.M)
+        if not gateways or not network.strip():
+            return None
+        index = socket.if_nametoindex(cfg["tun"]["device"])
+        files = [(f.st_ino, f.st_mtime_ns, f.st_size) for f in (os.stat(SOCK), PROFILE.stat())]
+    except (OSError, KeyError, subprocess.SubprocessError, UnicodeError):
+        # Missing network identity disables reuse, never the live checks.
+        return None
+    snapshot = [TARGET, ADDRESS, ZONE, TRACE, network, gateways, index, files, cfg, chain,
+                [(r["type"], r["payload"], r["proxy"]) for r in rules]]
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+
+
+@contextlib.contextmanager
+def exit_cache():
+    # Lock one stable inode across CLI processes. A partial write is a cache miss.
+    fd = None
+    try:
+        info = LOG.lstat()
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077:
+            fd = os.open(LOG / ".exit-v1", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                    info.st_uid != os.getuid() or info.st_mode & 0o077):
+                os.close(fd)
+                fd = None
+    except OSError:
+        if fd is not None:
+            os.close(fd)
+        fd = None
+    if fd is None:
+        yield None, False
+        return
+    with os.fdopen(fd, "r+b", buffering=0) as cache:
+        waited = False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            waited = True
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield cache, waited
+
+
+def cache_age(cache, key):
+    if cache is None or not key:
+        return None
+    try:
+        cache.seek(0)
+        saved, wall, mono = json.loads(cache.read(513))
+        if saved != key or type(wall) is not int or type(mono) is not int:
+            return None
+        # macOS system Python 3.9 monotonic_ns() has a per-process origin.
+        ages = (time.time_ns() - wall, time.clock_gettime_ns(time.CLOCK_MONOTONIC) - mono)
+        if min(ages) >= 0 and max(ages) < CACHE_NS:
+            return max(ages) // 1_000_000
+    except (ValueError, TypeError, OSError):
+        pass
+    return None
+
+
+def exits(cache, waited):
+    key = step("routes", routes)
+    age = cache_age(cache, key)
+    if age is None:
+        if cache is not None:
+            cache.seek(0)
+            cache.truncate()
+        if waited and key:
+            # A failed leader leaves no success. Do not make every waiter retry in series.
+            worker.stage = "routes"
+            block("并发探测未取得可复用结果，请重试", "error")
+        state.update(probe="live")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(step, family, trace, family) for family in ("-4", "-6")]
+            for job in jobs:
+                job.result()
+        stamp = (time.time_ns(), time.clock_gettime_ns(time.CLOCK_MONOTONIC))
+    else:
+        state.update(probe="shared" if waited else "cache", ageMs=age)
+        for family in ("-4", "-6"):
+            record(family, "passed")
+    step("guard", check_proxy_absent)
+    if step("recheck", routes) != key:
+        block("探测期间网络或分流已变化，请重试", "tun")
+    if age is not None and cache_age(cache, key) is None:
+        block("出口检测结果已过期，请重试", "error")
+    if cache is not None and key and age is None:
+        cache.write(json.dumps([key, *stamp]).encode())
+
+
 def main():
     begin()
-    for check in (local, system, zone, git, npm, routes):
+    for check in (local, system, zone, git, npm):
         step(check.__name__, check)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = [pool.submit(step, family, trace, family) for family in ("-4", "-6")]
-        for job in jobs:
-            job.result()
-    step("guard", check_proxy_absent)
-    step("recheck", routes)
+    with exit_cache() as (cache, waited):
+        try:
+            exits(cache, waited)
+        except BaseException:
+            if cache is not None:
+                cache.truncate(0)
+            raise
     record("decision", "passed")
 
 

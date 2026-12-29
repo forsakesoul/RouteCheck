@@ -67,7 +67,13 @@
           <p id="checkTime" class="muted"></p>
         </div>
         <button id="checkUpdates">立即检查</button>
+        <button id="cancelDownload" hidden>取消下载</button>
         <button id="installUpdate" class="primary" hidden>下载并安装</button>
+      </div>
+      <div id="installProgress" hidden>
+        <div class="row"><span id="progressBytes" class="grow"></span><b id="progressPercent"></b></div>
+        <progress id="downloadBar" aria-label="更新包下载进度"></progress>
+        <p id="transferDetail" class="muted"></p>
       </div>
       <p class="muted" id="updateHint"></p>
     </section>

@@ -283,3 +283,80 @@ m["main"]()
 		}
 	}
 }
+
+// Exercise the actual inter-process lock with separate Python interpreters.
+// The trace substitute only records address families and never uses the network.
+func TestSharedExitProbe(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command("/usr/bin/python3", "-I", "-c", `
+import json, pathlib, subprocess, sys, time
+root=pathlib.Path(sys.argv[1])
+worker="""
+import os,runpy,sys,time
+m=runpy.run_path('preflight.py')['main'].__globals__
+root=m['Path'](sys.argv[1])
+m['LOG']=root/'history'
+m['ROOT']=root
+m['os'].environ.clear()
+m['TARGET']=m['ADDRESS']=m['ZONE']='fixture'
+for name in ('system','zone','git','npm'):
+    exec('def '+name+'(): pass',m)
+def routes():
+    if sys.argv[2]=='offline':
+        m['block']('offline','controller')
+    return sys.argv[2] if sys.argv[2]!='change' or not (root/'changed').exists() else 'different'
+def trace(family):
+    with (root/'calls').open('a') as f:
+        print(family,file=f)
+    if sys.argv[2]=='change':
+        (root/'changed').touch()
+    time.sleep(.2)
+    if sys.argv[2]=='fail' and family=='-6':
+        m['block']('failure')
+m.update(routes=routes,trace=trace)
+if sys.argv[2]=='proxy':
+    os.environ['HTTPS_PROXY']='http://127.0.0.1:18763'
+m['main']()
+"""
+def batch(key,n,expected,probes):
+    jobs=[subprocess.Popen([sys.executable,'-I','-c',worker,str(root),key],stderr=subprocess.PIPE) for _ in range(n)]
+    for job in jobs:
+        _,err=job.communicate(timeout=8)
+        assert job.returncode==expected,(key,job.returncode,err)
+    calls=(root/'calls').read_text().splitlines()
+    assert sorted(calls)==sorted(['-4','-6']*probes),(key,calls)
+batch('same',8,0,1)
+cache=root/'history'/'.exit-v1'
+original=cache.read_bytes()
+batch('same',1,0,1)
+assert cache.read_bytes()==original
+batch('proxy',1,2,1)
+batch('new',1,0,2)
+key,wall,mono=json.loads(cache.read_text())
+cache.write_text(json.dumps([key,wall-31000000000,mono-31000000000]))
+batch('new',1,0,3)
+cache.write_text(json.dumps([key,time.time_ns()+30000000000,mono]))
+batch('new',1,0,4)
+batch('offline',1,2,4)
+assert not cache.read_bytes()
+batch('new',1,0,5)
+batch('fail',4,2,6)
+assert not cache.read_bytes()
+batch('fail',1,2,7)
+batch('change',1,2,8)
+assert not cache.read_bytes()
+batch('new',1,0,9)
+`, dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	var v guardView
+	v.readHistory(filepath.Join(dir, "history"))
+	counts := map[string]int{}
+	for _, r := range v.History {
+		counts[r.Probe]++
+	}
+	if v.HistoryIssue != "" || counts["shared"] == 0 || counts["cache"] == 0 || counts["live"] != 9 {
+		t.Fatal(v.HistoryIssue, counts)
+	}
+}

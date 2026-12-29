@@ -18,10 +18,11 @@ import (
 var preflightTemplate string
 
 type submission struct {
-	Version int
-	At, Ms  int64
-	Status  string
-	Steps   map[string][2]string
+	Version       int
+	At, Ms, AgeMs int64
+	Probe         string
+	Status        string
+	Steps         map[string][2]string
 }
 
 type guardView struct {
@@ -66,6 +67,9 @@ func (v *guardView) readHistory(dir string) {
 }
 
 func (r submission) valid() bool {
+	if !slices.Contains([]string{"", "live", "cache", "shared"}, r.Probe) || r.AgeMs < 0 || r.AgeMs >= 30000 {
+		return false
+	}
 	if r.Version != 1 || r.At <= 0 || r.Ms < 0 || len(r.Steps) == 0 || !slices.Contains([]string{"passed", "blocked", "running"}, r.Status) {
 		return false
 	}

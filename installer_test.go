@@ -2,16 +2,20 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/forsakesoul/RouteCheck/internal/release"
 )
@@ -92,11 +96,11 @@ func TestVerifiedBundleSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, wrong := signedFixture(t, raw, "0.0.3")
-	if replaceBundle(t.Context(), target, bytes.NewReader(raw), wrong, c) == nil {
+	if replaceBundle(t.Context(), target, bytes.NewReader(raw), wrong, c, &transfer{}) == nil {
 		t.Fatal("signed archive version mismatch")
 	}
 	c, m := signedFixture(t, raw, "0.0.2")
-	if replaceBundle(t.Context(), target, bytes.NewReader(raw[:len(raw)-1]), m, c) == nil {
+	if replaceBundle(t.Context(), target, bytes.NewReader(raw[:len(raw)-1]), m, c, &transfer{}) == nil {
 		t.Fatal("truncated archive")
 	}
 	if err = verifyBundle(t.Context(), target, c.Identifier, "0.0.1"); err != nil {
@@ -105,14 +109,80 @@ func TestVerifiedBundleSwap(t *testing.T) {
 	for _, installed := range []string{"0.0.2", "0.0.3"} {
 		other := c
 		other.Version = installed
-		if replaceBundle(t.Context(), target, bytes.NewReader(raw), m, other) != release.Invalid {
+		if replaceBundle(t.Context(), target, bytes.NewReader(raw), m, other, &transfer{}) != release.Invalid {
 			t.Fatal("accepted same or older version")
 		}
 	}
-	if err = replaceBundle(t.Context(), target, bytes.NewReader(raw), m, c); err != nil {
+	u := new(Updates)
+	u.transfer.begin(m.Size, nil)
+	if err = replaceBundle(t.Context(), target, bytes.NewReader(raw), m, c, &u.transfer); err != nil {
 		t.Fatal(err)
+	}
+	if got := u.Progress(); got.Received != m.Size || got.Stage != "替换应用" || got.Cancelable {
+		t.Fatal(got)
 	}
 	if err = verifyBundle(t.Context(), target, c.Identifier, "0.0.2"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Keep a transfer open while the installer owns its lock, as happens when a
+// response stops midway. Progress and cancellation must not wait for the lock.
+func TestProgressDuringStalledDownload(t *testing.T) {
+	u := new(Updates)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	data := []byte("abcdefgh")
+	c, m := signedFixture(t, data, "0.0.2")
+	u.transfer.begin(m.Size, cancel)
+	id := u.Progress().ID
+	dir := t.TempDir()
+	target := filepath.Join(dir, "RouteCheck.app")
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	done := make(chan error, 1)
+	context.AfterFunc(ctx, func() { writer.CloseWithError(context.Cause(ctx)) })
+	u.mu.Lock()
+	go func() {
+		defer u.mu.Unlock()
+		done <- replaceBundle(ctx, target, reader, m, c, &u.transfer)
+	}()
+	if _, err := writer.Write(data[:4]); err != nil {
+		t.Fatal(err)
+	}
+	limit := time.Now().Add(2 * time.Second)
+	for u.Progress().Received != 4 && time.Now().Before(limit) {
+		time.Sleep(time.Millisecond)
+	}
+	s := u.Progress()
+	if s.Received != 4 || s.Total != 8 || !s.Cancelable || s.Stage != "下载更新包" {
+		t.Fatal(s)
+	}
+	if u.transfer.stop(id, errStalled) || !u.CancelDownload(id) {
+		t.Fatal("cancellation unavailable")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errDownloadCanceled) {
+			t.Fatalf("unexpected result: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked on read")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal("incomplete archive retained")
+	}
+	next, stop := context.WithCancelCause(t.Context())
+	defer stop(nil)
+	u.transfer.begin(8, stop)
+	if u.CancelDownload(id) || u.Progress().Received != 0 {
+		t.Fatal("stale cancel or bytes")
+	}
+	u.transfer.mu.Lock()
+	u.transfer.last = time.Now().Add(-stallTimeout)
+	u.transfer.mu.Unlock()
+	if !u.transfer.stop(u.Progress().ID, errStalled) || !errors.Is(context.Cause(next), errStalled) {
+		t.Fatal("stall did not abort")
 	}
 }

@@ -877,6 +877,12 @@
       ["git","Git 代理"], ["npm","npm 代理"], ["routes","TUN、DNS 与分流"],
       ["-4","IPv4 探测"], ["-6","IPv6 探测"], ["guard","代理复核（旧版为专用入口）"], ["recheck","复核分流"],
     ];
+    function probeLabel(r) {
+      if (r.Probe === "live") return "实时探测";
+      if (r.Probe === "shared") return "并发复用";
+      if (r.Probe === "cache") return "复用 " + (r.AgeMs / 1000).toFixed(1) + " 秒前结果";
+      return "";
+    }
     const guardStatus = {passed:"通过", blocked:"拦截", running:"检查中", unknown:"结果未知"};
     const guardReasons = {mismatch:"与预期设置不符", command:"检查命令失败", controller:"无法核对内核",
       tun:"规则模式、TUN 或 DNS 劫持异常", node:"固定节点缺失或类型变化", asn:"缺少 AS399358 分流",
@@ -971,7 +977,7 @@
     function showGuard() {
       present("Claude Code · 提交预检", `
         <section id="guardPanel">
-          <p class="muted">手动提交触发。通过仅代表允许继续，不代表服务端已收到请求。关闭面板即停止每 2 秒刷新。</p>
+          <p class="muted">交互提交和部分自动调用都会触发预检。每次核对本地规则，仅复用 30 秒内通过的出口探测。面板每 2 秒读取本机记录，不触发探测。</p>
           <div id="guardHook" class="hook-banner missing" hidden></div>
           ${firewallPanel(true)}
           <h3>本机记录 · 最近 50 次</h3>
@@ -982,7 +988,7 @@
           <div id="guardLive"></div>
           <p class="muted">最多显示 20 条匹配域名的连接，包含其他应用。短连接可能错过，复用连接无法逐条对应提交。</p>
           <details><summary>内置规则与 Hook 源码</summary>
-            <p>纯 TUN 模板要求无显式代理，核对 API 入口、系统代理、时区、Git 和 npm，再检查规则模式、TUN、DNS 劫持、VLESS 节点、Claude 域名和 AS399358。IPv4 和 IPv6 并行查询检测站，要求固定 IP、美国、WARP 关闭，最后复核分流。IPv6 探测不保证远端出口是 IPv6。</p>
+            <p>纯 TUN 模板要求无显式代理，核对 API 入口、系统代理、时区、Git 和 npm，再检查规则模式、TUN、DNS 劫持、VLESS 节点、Claude 域名和 AS399358。IPv4 和 IPv6 并行查询检测站，要求固定 IP、美国、WARP 关闭，最后复核分流。新版 Hook 合并并发探测，网络、节点或规则变化后需重新探测。IPv6 探测不保证远端出口是 IPv6。</p>
             <p>模板需保存为 Hook 片段所指的 <code>network-check.py</code>，并填写 TARGET、ADDRESS 和 ZONE。查看不会安装脚本或改变当前规则。</p>
             <div class="copy-bar">
               <button type="button" id="copyScript">一键复制 preflight.py</button>
@@ -1017,7 +1023,8 @@
         $("guardSteps").innerHTML = r ? guardStages.map(([key,title]) => {
           const [status,reason] = r.Steps[key] || [];
           if (status === "blocked") errors.push(title + " · " + guardReasons[reason]);
-          const label = status === "running" && r.Status === "unknown" ? "未完成" : guardStatus[status];
+          const probe = (key === "-4" || key === "-6") && status === "passed" && probeLabel(r);
+          const label = probe || (status === "running" && r.Status === "unknown" ? "未完成" : guardStatus[status]);
           return `<div>${title}<b class="${status === "passed" ? "mark" : status === "blocked" ? "bad" : "muted"}">${label || "未执行"}</b></div>`;
         }).join("") : "";
         $("guardReason").textContent = errors.join(" / ") || (r?.Status === "unknown" ? "未收到最终结果，可能超时或被中断" : "");
@@ -1035,15 +1042,16 @@
             hookEl.textContent = data.HookDetail || "";
           }
           history = data.History || [];
-          const options = '<option value="">跟随最新</option>' + history.map(r =>
-            `<option value="${r.At}">${new Date(r.At).toLocaleString()} · ${guardStatus[r.Status]} · ${r.Ms} ms</option>`).join("");
+          const options = history.map((r, index) => {
+            const text = [new Date(r.At).toLocaleString(), guardStatus[r.Status], probeLabel(r), r.Ms + " ms"].filter(Boolean).join(" · ");
+            return index === 0 ? `<option value="">最新 · ${text}</option>` : `<option value="${r.At}">${text}</option>`;
+          }).join("") || '<option value="">暂无记录，请确认已启用 Hook 并提交过提示</option>';
           if (select.dataset.options !== options) {
             const previous = select.value;
             select.innerHTML = options;
             select.dataset.options = options;
             select.value = history.some(r => String(r.At) === previous) ? previous : "";
           }
-          select.options[0].text = history.length ? "最新 · " + select.options[1].text : "暂无记录，请确认已启用 Hook 并提交过提示";
           select.disabled = !history.length;
           $("guardIssue").textContent = data.HistoryIssue;
           display();
@@ -1180,6 +1188,52 @@
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) scheduleUpdateCheck();
     });
+    let progressRun = 0, activeDownload = 0, retryVersion = "";
+    const sizeText = n => n >= 1048576 ? (n / 1048576).toFixed(2) + " MiB" : (n / 1024).toFixed(1) + " KiB";
+    function renderProgress(p) {
+      const bar = $("downloadBar"), detail = $("transferDetail");
+      activeDownload = p.Cancelable ? p.ID : 0;
+      $("cancelDownload").hidden = !activeDownload;
+      $("updateStatus").textContent = p.Stage + " · v" + available[0].Version;
+      bar.max = p.Total;
+      bar.value = Math.min(p.Received, p.Total);
+      $("progressPercent").textContent = Math.floor(bar.value / p.Total * 100) + "%";
+      $("progressBytes").textContent = sizeText(bar.value) + " / " + sizeText(p.Total);
+      const seconds = Math.floor(p.ElapsedMs / 1000);
+      const stats = ["已用 " + seconds + " 秒"];
+      detail.classList.toggle("stalled", p.IdleMs >= 5000);
+      if (p.IdleMs >= 5000) {
+        stats.push(Math.floor(p.IdleMs / 1000) + " 秒未收到数据，连续 45 秒后停止下载");
+      } else if (p.Cancelable && p.Received && seconds >= 1) {
+        const speed = p.Received * 1000 / p.ElapsedMs;
+        stats.push("平均 " + sizeText(speed) + "/秒");
+        if (p.Received < p.Total) stats.push("预计还需 " + Math.ceil((p.Total - p.Received) / speed) + " 秒");
+      } else if (!p.Cancelable) {
+        stats.push("下载完成，正在处理安装包");
+      }
+      detail.textContent = stats.join("  ·  ");
+    }
+    async function pollProgress(run) {
+      if (!installing || run !== progressRun) return;
+      try {
+        const p = await updater("Progress");
+        if (!installing || run !== progressRun) return;
+        if (p.Total > 0 && p.Stage !== "已停止" && p.Stage !== "安装完成") renderProgress(p);
+      } catch {
+        if (installing && run === progressRun) $("transferDetail").textContent = "暂时无法读取进度，正在重试…";
+      }
+      if (installing && run === progressRun) setTimeout(() => pollProgress(run), 400);
+    }
+    $("cancelDownload").onclick = async () => {
+      if (!installing || !activeDownload) return;
+      const run = progressRun;
+      $("cancelDownload").disabled = true;
+      try {
+        await updater("CancelDownload", activeDownload);
+      } catch {
+        if (installing && run === progressRun) $("cancelDownload").disabled = false;
+      }
+    };
     function showVersion() {
       const latest = available[0]?.Version;
       const current = versionInfo.Current ? "v" + versionInfo.Current : versionInfo.Warning ? "版本未知" : "开发版";
@@ -1187,10 +1241,13 @@
       versionButton.classList.toggle("available", !!latest || !!installed);
       $("runningVersion").textContent = "RouteCheck  ·  当前 " + current;
       $("updateStatus").textContent = checking ? "正在检查新版本…"
-        : installing ? "正在下载并验证签名，请勿退出…"
+        : installing ? "正在连接下载服务器…"
         : installed ? "已安装 v" + installed + "，下次启动生效"
         : latest ? current + " → v" + latest + "　共 " + available.length + " 个版本"
         : updateMessage || (versionInfo.Enabled ? "本次启动尚未检查" : "无法检查更新");
+      $("installProgress").hidden = !installing;
+      $("cancelDownload").hidden = true;
+      $("checkTime").hidden = installing;
       $("checkTime").textContent = lastAttempt ? "上次检查 " + new Date(lastAttempt).toLocaleString() : "";
       $("historyTitle").textContent = latest ? "新版内容" : "更新记录";
       $("releaseList").innerHTML = (latest ? available : versionInfo.History).map(
@@ -1199,12 +1256,13 @@
       $("closeUpdates").textContent = latest && !installed ? "稍后再说" : "关闭";
       $("closeUpdates").disabled = installing;
       $("checkUpdates").disabled = savingPreference || checking || installing || !versionInfo.Enabled;
-      $("checkUpdates").hidden = !!installed;
-      $("installUpdate").hidden = !latest || !!installed;
+      $("checkUpdates").hidden = !!installed || installing;
+      $("checkUpdates").textContent = retryVersion && !checking ? "重新下载" : "立即检查";
+      $("installUpdate").hidden = !latest || !!installed || installing;
       $("installUpdate").disabled = checking || installing || savingPreference;
       if (!savingPreference) $("checkOnLaunch").checked = versionInfo.Auto;
       $("checkOnLaunch").disabled = savingPreference || installing || !versionInfo.Enabled || !!versionInfo.Warning;
-      $("updateHint").textContent = installed ? "先导出未保存的草稿，再按 ⌘Q 退出并重新打开 RouteCheck。"
+      $("updateHint").textContent = installing ? "进度条仅表示下载量。校验和替换期间请勿退出。" : installed ? "先导出未保存的草稿，再按 ⌘Q 退出并重新打开 RouteCheck。"
         : versionInfo.Warning || (!versionInfo.Enabled ? "当前构建不支持应用内更新，或安装位置不可写。"
         : latest ? "安装后下次启动生效，不会自动退出或改动个人配置。"
         : "检查时不上传线路信息。");
@@ -1213,6 +1271,7 @@
       if (!versionInfo?.Enabled || checking || installing || installed || savingPreference) return;
       clearTimeout(updateTimer);
       checking = true;
+      retryVersion = "";
       updateMessage = "";
       available = [];
       showVersion();
@@ -1232,7 +1291,12 @@
     $("settings").onclick = versionButton.onclick = () => updates.showModal();
     updates.oncancel = e => { if (installing) e.preventDefault(); };
     $("closeUpdates").onclick = () => updates.close();
-    $("checkUpdates").onclick = checkUpdates;
+    $("checkUpdates").onclick = async () => {
+      const retry = retryVersion;
+      await checkUpdates();
+      // A new release requires fresh consent even after a user requested a retry.
+      if (retry && available[0]?.Version === retry) await installUpdate();
+    };
     $("checkOnLaunch").onchange = async e => {
       const input = e.target, enabled = input.checked;
       savingPreference = true;
@@ -1253,24 +1317,34 @@
         scheduleUpdateCheck();
       }
     };
-    $("installUpdate").onclick = async () => {
+    $("installUpdate").onclick = installUpdate;
+    async function installUpdate() {
       if (checking || installing || installed || !available.length || savingPreference) return;
       clearTimeout(updateTimer);
       const target = available[0].Version;
       installing = true;
+      activeDownload = 0;
+      const run = ++progressRun;
+      $("cancelDownload").disabled = false;
+      $("downloadBar").removeAttribute("value");
+      $("progressBytes").textContent = "等待服务器响应";
+      $("progressPercent").textContent = $("transferDetail").textContent = "";
+      $("transferDetail").classList.remove("stalled");
       showVersion();
+      setTimeout(() => pollProgress(run), 100);
       try {
         await updater("Install", target);
         installed = target;
       } catch (e) {
         available = [];
+        retryVersion = target;
         updateMessage = String(e.message || e);
       } finally {
         installing = false;
         showVersion();
         scheduleUpdateCheck();
       }
-    };
+    }
     async function loadVersion() {
       try {
         versionInfo = await updater("Version");

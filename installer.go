@@ -93,7 +93,7 @@ func newerVersion(next, current string) bool {
 	return n != nil && c != nil && slices.Compare(n, c) > 0
 }
 
-func installRelease(ctx context.Context, m *release.Manifest, current string) error {
+func installRelease(ctx context.Context, m *release.Manifest, current string, progress *transfer) error {
 	if err := m.Verify(config, runtime.GOARCH); err != nil {
 		return err
 	}
@@ -117,10 +117,10 @@ func installRelease(ctx context.Context, m *release.Manifest, current string) er
 		return err
 	}
 	defer body.Close()
-	return replaceBundle(ctx, target, body, m, config)
+	return replaceBundle(ctx, target, body, m, config, progress)
 }
 
-func replaceBundle(ctx context.Context, target string, body io.Reader, m *release.Manifest, c release.Config) error {
+func replaceBundle(ctx context.Context, target string, body io.Reader, m *release.Manifest, c release.Config, progress *transfer) error {
 	if !newerVersion(m.Version, c.Version) || m.Verify(c, runtime.GOARCH) != nil {
 		return release.Invalid
 	}
@@ -135,20 +135,30 @@ func replaceBundle(ctx context.Context, target string, body io.Reader, m *releas
 	}
 	defer file.Close()
 	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(body, m.Size+1))
+	progress.stage("下载更新包")
+	n, err := io.Copy(io.MultiWriter(file, hash, progress), io.LimitReader(body, m.Size+1))
 	if err != nil {
 		return err
 	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if n < m.Size {
+		return io.ErrUnexpectedEOF
+	}
+	progress.stage("校验更新包签名")
 	if n != m.Size || m.VerifyArchive(c, hash.Sum(nil)) != nil {
 		return release.Invalid
 	}
 	if _, err = file.Seek(0, 0); err != nil {
 		return err
 	}
+	progress.stage("解压更新包")
 	if err = unpackBundle(file, work); err != nil {
 		return err
 	}
 	next := filepath.Join(work, "RouteCheck.app")
+	progress.stage("验证应用签名与版本")
 	if err = verifyBundle(ctx, next, c.Identifier, m.Version); err != nil {
 		return err
 	}
@@ -158,6 +168,7 @@ func replaceBundle(ctx context.Context, target string, body io.Reader, m *releas
 	if err = ctx.Err(); err != nil {
 		return err
 	}
+	progress.stage("替换应用")
 	// Atomic exchange keeps the current app in place on any failure.
 	return unix.RenamexNp(next, target, unix.RENAME_SWAP)
 }
