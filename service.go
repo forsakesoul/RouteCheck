@@ -48,6 +48,8 @@ type Request struct {
 }
 
 var stale = errors.New("配置、权限或检查状态已变化，请刷新并重新检查")
+var probeFn = probe
+var loadSourceFn = loadSource
 
 func (v *Service) Revoke() {
 	v.mu.Lock()
@@ -83,7 +85,7 @@ func (v *Service) Authorize() (State, error) {
 	v.ctx = ctx
 	v.cancel = cancel
 	v.mu.Unlock()
-	s, e := loadSource(ctx)
+	s, e := loadSourceFn(ctx)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if ctx.Err() != nil {
@@ -126,7 +128,7 @@ func (v *Service) RefreshForPreview() (*Snapshot, error) {
 	if old == nil {
 		return nil, stale
 	}
-	fresh, err := loadSource(ctx)
+	fresh, err := loadSourceFn(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -183,8 +185,24 @@ func (v *Service) Invalidate(app string) {
 	delete(v.approvals, app)
 	v.epoch++
 }
+func (v *Service) checkSameSource(ctx context.Context, s *source, id int) error {
+	err := sameSource(ctx, s)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return stale
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.source != s || v.epoch != id {
+		return stale
+	}
+	return err
+}
+
 func sameSource(ctx context.Context, s *source) error {
-	fresh, e := loadSource(ctx)
+	fresh, e := loadSourceFn(ctx)
 	if e != nil {
 		return e
 	}
@@ -195,42 +213,114 @@ func sameSource(ctx context.Context, s *source) error {
 }
 
 func (v *Service) Check(p Plan) (Report, error) {
+	reports, err := v.CheckBatch([]Plan{p})
+	if err != nil {
+		return Report{}, err
+	}
+	return reports[0], nil
+}
+
+func (v *Service) CheckBatch(plans []Plan) ([]Report, error) {
 	v.mu.Lock()
 	s, ctx := v.source, v.ctx
-	delete(v.approvals, p.App)
-	v.epoch++
-	id := v.epoch
 	if s == nil {
 		v.mu.Unlock()
-		return Report{}, stale
+		return nil, stale
 	}
+	if len(plans) == 0 || len(plans) > len(apps) {
+		v.mu.Unlock()
+		return nil, errors.New("检查数量无效")
+	}
+	seen := make(map[string]bool, len(plans))
+	for _, p := range plans {
+		if appIndex(p.App) < 0 || seen[p.App] {
+			v.mu.Unlock()
+			return nil, errors.New("应用列表无效或存在重复")
+		}
+		seen[p.App] = true
+	}
+	for _, p := range plans {
+		delete(v.approvals, p.App)
+	}
+	v.epoch++
+	id := v.epoch
 	v.active.Add(1)
 	defer v.active.Done()
 	v.mu.Unlock()
-	d, diff, e := s.draft(p)
-	if e != nil {
-		return Report{}, e
+
+	drafts := make([]*source, len(plans))
+	diffs := make([][]string, len(plans))
+	for i, p := range plans {
+		d, diff, e := s.draft(p)
+		if e != nil {
+			return nil, e
+		}
+		drafts[i] = d
+		diffs[i] = diff
 	}
-	if e = sameSource(ctx, s); e != nil {
-		return Report{}, e
+	if e := v.checkSameSource(ctx, s, id); e != nil {
+		return nil, e
 	}
-	r := evaluate(d, p, probe(ctx, s, s.resolve(p.Target)))
-	r.Changes = diff
-	if r.Pass {
-		if e = sameSource(ctx, s); e != nil {
-			return Report{}, e
+
+	type probeGroup struct {
+		hops    []string
+		measure Measure
+	}
+	var groups []probeGroup
+	measures := make([]Measure, len(plans))
+	for i, p := range plans {
+		node := s.resolve(p.Target)
+		idx := -1
+		if len(node.Hops) > 0 {
+			for g := range groups {
+				if slices.Equal(groups[g].hops, node.Hops) {
+					idx = g
+					break
+				}
+			}
+		}
+		if idx >= 0 {
+			measures[i] = groups[idx].measure
+			continue
+		}
+		if ctx.Err() != nil {
+			return nil, stale
+		}
+		m := probeFn(ctx, s, node)
+		measures[i] = m
+		if len(node.Hops) > 0 {
+			groups = append(groups, probeGroup{hops: node.Hops, measure: m})
+		}
+	}
+
+	reports := make([]Report, len(plans))
+	anyPass := false
+	for i, p := range plans {
+		r := evaluate(drafts[i], p, measures[i])
+		r.Changes = diffs[i]
+		reports[i] = r
+		if r.Pass {
+			anyPass = true
+		}
+	}
+	if anyPass {
+		if e := v.checkSameSource(ctx, s, id); e != nil {
+			return nil, e
 		}
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.epoch != id || ctx.Err() != nil {
-		return Report{}, stale
+	if v.source != s || v.epoch != id || ctx.Err() != nil {
+		return nil, stale
 	}
-	if r.Pass {
-		r.Receipt = randomID()
-		v.approvals[p.App] = approval{p, time.Now(), r.Receipt}
+	now := time.Now()
+	for i, p := range plans {
+		if reports[i].Pass {
+			reports[i].Receipt = randomID()
+			v.approvals[p.App] = approval{p, now, reports[i].Receipt}
+		}
 	}
-	return r, nil
+	return reports, nil
 }
 
 func (v *Service) approved(batch []Request) bool {
@@ -284,7 +374,7 @@ func (v *Service) Apply(batch []Request) (saved []Plan, err error) {
 	}
 	for _, req := range batch {
 		p := req.Plan
-		r := evaluate(current, p, probe(ctx, s, s.resolve(p.Target)))
+		r := evaluate(current, p, probeFn(ctx, s, s.resolve(p.Target)))
 		if !r.Pass {
 			return nil, errors.New(p.App + " 复查未通过，原副本未更改")
 		}
@@ -315,6 +405,7 @@ func (v *Service) Apply(batch []Request) (saved []Plan, err error) {
 	}
 	if reflect.DeepEqual(old, next) {
 		v.approvals = map[string]approval{}
+		v.epoch++
 		return old, nil
 	}
 	if e = v.save(next); e != nil {

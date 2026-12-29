@@ -10,11 +10,25 @@ import (
 	"strings"
 )
 
-//go:embed app.html
-var page string
+//go:embed ui/app.html
+var pageHTML string
+
+//go:embed ui/style.css
+var pageStyle string
+
+//go:embed ui/app.js
+var pageScript string
 
 //go:embed assets/title.png
 var icon []byte
+
+func renderPage(iconBase64 string) string {
+	return strings.NewReplacer(
+		"/*STYLE*/", pageStyle,
+		"/*SCRIPT*/", pageScript,
+		"ICON_DATA", iconBase64,
+	).Replace(pageHTML)
+}
 
 func main() {
 	mygo.App.SetName("RouteCheck")
@@ -45,7 +59,7 @@ func main() {
 		w = mygo.NewWindow(mygo.WindowOptions{Title: "RouteCheck", TitleBarStyle: mygo.TitleBarHiddenInset, TrafficLightPosition: &mygo.Point{X: 16, Y: 11}, BackgroundColor: "#0b131f",
 			Width: 1220, Height: 920, MinWidth: 850, MinHeight: 620})
 		w.Page().OnWillNavigate(func(e *mygo.NavigateEvent) { e.PreventDefault() })
-		w.Page().LoadHTML(strings.Replace(page, "ICON_DATA", base64.StdEncoding.EncodeToString(icon), 1), "")
+		w.Page().LoadHTML(renderPage(base64.StdEncoding.EncodeToString(icon)), "")
 		stopping := false
 		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 			// Keep the process alive while the updater swaps the two app bundles.

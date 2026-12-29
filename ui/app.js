@@ -1,1840 +1,3 @@
-<!doctype html>
-<html lang="zh-CN">
-  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta
-    http-equiv="Content-Security-Policy"
-    content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
-  />
-  <title>RouteCheck · 线路与通过条件</title>
-  <style>
-    * {
-      box-sizing: border-box;
-    }
-    body {
-      margin: 0;
-      background: #e9edf3;
-      color: #202738;
-      font:
-        14px/1.55 -apple-system,
-        BlinkMacSystemFont,
-        "PingFang SC",
-        sans-serif;
-    }
-    button,
-    select,
-    input {
-      font: inherit;
-      color: inherit;
-      background: white;
-      border: 1px solid #d9dee8;
-      border-radius: 8px;
-      padding: 7px 12px;
-      min-height: 34px;
-    }
-    button,
-    select {
-      cursor: pointer;
-    }
-    button:hover:not(:disabled),
-    select:hover {
-      border-color: var(--blue);
-      color: var(--blue);
-    }
-    button:disabled {
-      cursor: not-allowed;
-      opacity: 0.48;
-    }
-    button.primary {
-      background: var(--blue);
-      color: white;
-      border-color: transparent;
-      font-weight: 600;
-      padding: 9px 19px;
-    }
-    button.primary:hover:not(:disabled) {
-      background: #353ab6;
-      color: white;
-    }
-    button.primary:disabled {
-      background: #dfe3eb;
-      color: #747f93;
-      opacity: 1;
-    }
-    button.link {
-      border: 0;
-      background: none;
-      color: var(--blue);
-      padding: 5px 7px;
-    }
-    button.del {
-      color: #a94546;
-    }
-    button:focus-visible,
-    select:focus-visible,
-    input:focus-visible {
-      outline: 3px solid #969bff;
-      outline-offset: 2px;
-    }
-    #shell {
-      max-width: 1150px;
-      margin: clamp(12px, 4vh, 50px) auto;
-      background: white;
-      border-radius: 18px;
-      box-shadow:
-        0 18px 60px #2837501a,
-        0 2px 5px #28375014;
-      overflow: hidden;
-      border: 1px solid #dce1eb;
-    }
-    header,
-    .row,
-    .actions,
-    .brand,
-    .line,
-    .item,
-    .rail,
-    footer {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    header {
-      background: #fafbfd;
-      padding: 13px 20px;
-      border-bottom: 1px solid var(--line);
-      font-size: 13px;
-      color: var(--muted);
-    }
-    .grow {
-      flex: 1;
-    }
-    small,
-    .muted,
-    .hint {
-      color: var(--muted);
-      font-size: 13px;
-    }
-    main {
-      display: grid;
-      grid-template-columns: 222px minmax(0, 1fr);
-    }
-    aside {
-      background: #f6f7fb;
-      border-right: 1px solid var(--line);
-      padding: 26px 14px;
-      display: flex;
-      flex-direction: column;
-    }
-    .brand {
-      font-size: 18px;
-      font-weight: 680;
-      margin: 0 10px 30px;
-    }
-    .brand svg {
-      background: var(--blue);
-      border-radius: 10px;
-      padding: 6px;
-    }
-    .caption {
-      color: var(--muted);
-      font-size: 12px;
-      margin: 0 12px 10px;
-    }
-    .item {
-      width: 100%;
-      text-align: left;
-      border: 0;
-      background: none;
-      margin: 3px 0;
-      padding: 12px 10px;
-    }
-    .item.active {
-      background: #e7e9ff;
-      color: #383fba;
-    }
-    .item small {
-      display: block;
-      font-size: 11px;
-    }
-    .icon {
-      width: 33px;
-      height: 33px;
-      display: grid;
-      place-items: center;
-      border-radius: 10px;
-      background: #fff1e9;
-      color: #c55e34;
-      font-size: 24px;
-      font-weight: 600;
-    }
-    .i1 {
-      background: #e0f2ff;
-      color: #1971b2;
-      font: 600 16px monospace;
-    }
-    .i2 {
-      background: #ece5ff;
-      color: #7750c4;
-    }
-    .asidefoot {
-      margin: 40px 10px 0;
-      border-top: 1px solid var(--line);
-      padding-top: 18px;
-      font-size: 13px;
-    }
-    .dot {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 100%;
-      background: #8994a7;
-      margin-right: 7px;
-    }
-    article {
-      padding: 26px 32px 20px;
-      min-width: 0;
-    }
-    h1,
-    h2,
-    p {
-      margin: 0;
-    }
-    h1 {
-      font-size: 25px;
-      font-weight: 670;
-      letter-spacing: -0.5px;
-    }
-    h2 {
-      font-size: 16px;
-    }
-    p {
-      margin-top: 4px;
-    }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      border-radius: 6px;
-      color: #5059b7;
-      background: #eef0ff;
-      padding: 4px 9px;
-      font-size: 12px;
-      font-weight: 550;
-    }
-    .route {
-      display: grid;
-      grid-template-columns: 1fr 42px 1fr;
-      align-items: center;
-      padding: 19px 22px;
-      background: #f7f8fc;
-      border: 1px solid var(--line);
-      border-radius: 13px;
-      margin: 20px 0 14px;
-    }
-    .node {
-      font-weight: 600;
-      font-size: 17px;
-      margin: 7px 0;
-      overflow-wrap: anywhere;
-    }
-    .route select {
-      width: 100%;
-      font-weight: 600;
-      font-size: 16px;
-      margin: 5px 0;
-      color: #3a41b6;
-      border-color: #b6baf0;
-    }
-    .arrow {
-      color: #818ba2;
-      font-size: 23px;
-    }
-    .rail {
-      font-size: 13px;
-      color: #4c5770;
-      flex-wrap: wrap;
-    }
-    .rail b {
-      color: var(--blue);
-    }
-    .checkhead {
-      margin: 24px 0 10px;
-    }
-    .box {
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      overflow: hidden;
-    }
-    .line {
-      padding: 11px 15px;
-      border-top: 1px solid var(--line);
-      min-height: 53px;
-    }
-    .line:first-child {
-      border: 0;
-    }
-    .line .grow {
-      overflow-wrap: anywhere;
-    }
-    .line small {
-      display: block;
-      font-size: 12px;
-    }
-    .status {
-      font-size: 12px;
-      color: var(--muted);
-      white-space: nowrap;
-      min-width: 66px;
-    }
-    .ok {
-      color: #087858;
-    }
-    .bad {
-      color: #b33c39;
-    }
-    .line .link {
-      font-size: 13px;
-    }
-    .baselineCheck {
-      background: #fafbfd;
-    }
-    .hint {
-      margin: 9px 0 0;
-      overflow-wrap: anywhere;
-    }
-    .actions {
-      margin-top: 21px;
-      flex-wrap: wrap;
-    }
-    .actions .grow {
-      min-width: 145px;
-    }
-    .actions b {
-      font-size: 13px;
-    }
-    footer {
-      background: #f9fafd;
-      border-top: 1px solid var(--line);
-      padding: 12px 22px;
-      flex-wrap: wrap;
-      font-size: 13px;
-    }
-    footer button {
-      font-size: 13px;
-      min-height: 30px;
-      padding: 5px 10px;
-    }
-    .chosen {
-      color: var(--blue);
-      border-color: #b6baf0;
-      background: #eff0ff;
-    }
-    dialog {
-      width: min(430px, 94vw);
-      padding: 24px;
-      border: 0;
-      border-radius: 16px;
-      color: inherit;
-      box-shadow: 0 18px 80px #16244842;
-    }
-    dialog::backdrop {
-      background: #15204250;
-    }
-    dialog label {
-      display: block;
-      margin: 15px 0;
-    }
-    dialog input,
-    dialog select {
-      display: block;
-      width: 100%;
-      margin-top: 5px;
-    }
-    dialog p {
-      margin: 12px 0;
-      overflow-wrap: anywhere;
-    }
-    #guide {
-      width: 100%;
-      color: var(--muted);
-    }
-    .mark {
-      color: var(--blue);
-      font-weight: 650;
-    }
-    @media (max-width: 1160px) {
-      #shell {
-        margin: 12px;
-      }
-    }
-    @media (max-width: 880px) {
-      main {
-        grid-template-columns: 1fr;
-      }
-      aside {
-        padding: 8px 15px;
-        flex-direction: row;
-        gap: 4px;
-      }
-      .asidefoot,
-      .brand,
-      .caption,
-      aside .grow,
-      .item small {
-        display: none;
-      }
-      .item {
-        justify-content: center;
-        padding: 6px;
-      }
-      .icon {
-        font-size: 17px;
-        width: 25px;
-        height: 25px;
-      }
-      article {
-        padding: 20px;
-      }
-      .line {
-        gap: 5px;
-        padding: 10px;
-      }
-      .actions .grow {
-        flex-basis: 100%;
-      }
-    }
-    @media (max-width: 590px) {
-      #shell {
-        margin: 0;
-        border-radius: 0;
-      }
-      .route {
-        grid-template-columns: 1fr;
-        gap: 8px;
-      }
-      .arrow,
-      .item .icon {
-        display: none;
-      }
-      .row,
-      .line {
-        flex-wrap: wrap;
-      }
-      .line .grow {
-        flex-basis: 70%;
-      }
-      .item {
-        font-size: 12px;
-      }
-      .line .link {
-        padding: 3px 6px;
-      }
-      article {
-        padding: 15px;
-      }
-      footer {
-        padding: 12px;
-      }
-      .checkhead {
-        gap: 3px;
-      }
-      .actions {
-        gap: 6px;
-      }
-      .actions button {
-        padding: 8px 10px;
-      }
-      h1 {
-        font-size: 21px;
-      }
-    }
-    :root {
-      color-scheme: dark;
-      --bg-body: #050b12;
-      --bg-glow-a: #103443;
-      --bg-glow-b: #1b193e;
-      --bg-shell: #0b131f;
-      --bg-chrome: #0e1825;
-      --bg-header-end: #10232c;
-      --bg-card: #101b29;
-      --bg-card-base: #122130;
-      --bg-hover: #162738;
-      --bg-hover-btn: #203341;
-      --line: #233342;
-      --muted: #9cabbf;
-      --subtle: #7e93a8;
-      --text: #e8f2fc;
-      --blue: #5ce9d2;
-      --primary-hover: #91ffeb;
-      --btn-bg: #152232;
-      --btn-border: #304257;
-      --active-bg: linear-gradient(105deg, #153b40, #102931);
-      --active-border: #23615e;
-      --active-text: #78f6dc;
-      --pill-bg: #19303b;
-      --pill-border: #234451;
-      --pill-text: #86e3dc;
-      --pill-hover-bg: #1e3b48;
-      --pill-hover-border: #3a7a88;
-      --pill-hover-text: #a6f5ee;
-      --pill-disabled-bg: #12202d;
-      --pill-disabled-border: #243849;
-      --hero-border: #2a4356;
-      --hero-bg: #091622;
-      --route-bg: linear-gradient(100deg, #0a292e, #0e1c29 44%, #211e36);
-      --timing-bg: #0e1e2c;
-      --symbol-bg: #182a3c;
-      --symbol-border: #243b50;
-      --symbol-color: #8fd3ea;
-      --inspect-bg: #0d1928;
-      --inspect-line: #1e3144;
-      --line-open-bg: #152836;
-      --line-open-accent: #4bc7bf;
-      --status-wait-bg: #152333;
-      --status-wait-border: #2e4359;
-      --map-route: #52f4d3;
-      --map-preview: #c6a4ff;
-      --map-land: #448898;
-      --map-device: #c4f7ff;
-      --map-label-bg: #081622;
-      --preview-bg: #312c49;
-      --preview-border: #977ac0;
-      --bg-input: #11192b;
-    }
-    :root[data-theme="violet"] {
-      --bg-body: #070814;
-      --bg-glow-a: #241d4f;
-      --bg-glow-b: #162b42;
-      --bg-shell: #0d0f1e;
-      --bg-chrome: #111327;
-      --bg-header-end: #1a1838;
-      --bg-card: #14172d;
-      --bg-card-base: #181c36;
-      --bg-hover: #1e2342;
-      --bg-hover-btn: #252b50;
-      --line: #2a2f52;
-      --muted: #a3a8c8;
-      --subtle: #848ab0;
-      --text: #eceeff;
-      --blue: #a78bfa;
-      --primary-hover: #c4b5fd;
-      --btn-bg: #1a1e38;
-      --btn-border: #393f6b;
-      --active-bg: linear-gradient(105deg, #28234d, #1b1938);
-      --active-border: #554896;
-      --active-text: #d6c8ff;
-      --pill-bg: #222044;
-      --pill-border: #3c386e;
-      --pill-text: #c9b8ff;
-      --pill-hover-bg: #2c2856;
-      --pill-hover-border: #5d54a0;
-      --pill-hover-text: #e2d8ff;
-      --pill-disabled-bg: #15172e;
-      --pill-disabled-border: #2a2e50;
-      --hero-border: #343963;
-      --hero-bg: #0c0e1d;
-      --route-bg: linear-gradient(100deg, #1b1838, #12152b 44%, #102533);
-      --timing-bg: #121429;
-      --symbol-bg: #1c203d;
-      --symbol-border: #323761;
-      --symbol-color: #b7a8f7;
-      --inspect-bg: #101326;
-      --inspect-line: #242947;
-      --line-open-bg: #1b1e3b;
-      --line-open-accent: #9d82f5;
-      --status-wait-bg: #181b35;
-      --status-wait-border: #343a63;
-      --map-route: #a78bfa;
-      --map-preview: #5ce9d2;
-      --map-land: #666ca8;
-      --map-device: #d8ccff;
-      --map-label-bg: #101226;
-      --preview-bg: #15333a;
-      --preview-border: #3a8f8e;
-      --bg-input: #12162b;
-    }
-    :root[data-theme="amber"] {
-      --bg-body: #0c0a09;
-      --bg-glow-a: #3b2a14;
-      --bg-glow-b: #1c2530;
-      --bg-shell: #141210;
-      --bg-chrome: #1a1714;
-      --bg-header-end: #241d15;
-      --bg-card: #1f1b17;
-      --bg-card-base: #24201b;
-      --bg-hover: #2c2620;
-      --bg-hover-btn: #362f28;
-      --line: #3b332b;
-      --muted: #b5a898;
-      --subtle: #948675;
-      --text: #f7efe4;
-      --blue: #f5b856;
-      --primary-hover: #ffd07b;
-      --btn-bg: #26211c;
-      --btn-border: #4d4236;
-      --active-bg: linear-gradient(105deg, #382b19, #261e14);
-      --active-border: #7a5c2e;
-      --active-text: #ffd485;
-      --pill-bg: #2e251a;
-      --pill-border: #52422e;
-      --pill-text: #f7c978;
-      --pill-hover-bg: #3b2f21;
-      --pill-hover-border: #7d623e;
-      --pill-hover-text: #ffe0a3;
-      --pill-disabled-bg: #1d1915;
-      --pill-disabled-border: #383028;
-      --hero-border: #473d33;
-      --hero-bg: #120f0d;
-      --route-bg: linear-gradient(100deg, #2b2114, #1b1815 44%, #18232c);
-      --timing-bg: #191613;
-      --symbol-bg: #29231d;
-      --symbol-border: #453b30;
-      --symbol-color: #ebc37f;
-      --inspect-bg: #171411;
-      --inspect-line: #332c24;
-      --line-open-bg: #29231c;
-      --line-open-accent: #e5aa4c;
-      --status-wait-bg: #241f1a;
-      --status-wait-border: #483e33;
-      --map-route: #f5b856;
-      --map-preview: #7cc4ff;
-      --map-land: #8b7454;
-      --map-device: #ffe4b5;
-      --map-label-bg: #181410;
-      --preview-bg: #172a3a;
-      --preview-border: #4e83b0;
-      --bg-input: #1b1714;
-    }
-    body {
-      background:
-        radial-gradient(ellipse at 24% 0, var(--bg-glow-a), transparent 55%),
-        radial-gradient(ellipse at 88% 100%, var(--bg-glow-b), transparent 52%), var(--bg-body);
-      color: var(--text);
-      min-height: 100vh;
-    }
-    #shell {
-      background: var(--bg-shell);
-      border-color: var(--btn-border);
-      max-width: 1190px;
-      margin: 2vh auto;
-      box-shadow: 0 24px 90px #0008;
-    }
-    header,
-    aside,
-    footer {
-      background: var(--bg-chrome);
-    }
-    header {
-      padding: 10px 20px;
-    }
-    aside {
-      padding: 24px 15px;
-    }
-    .brand {
-      letter-spacing: -0.4px;
-      font-size: 20px;
-    }
-    .brand svg {
-      background: linear-gradient(145deg, var(--blue), var(--btn-bg));
-      box-shadow: 0 0 20px #0004;
-    }
-    .caption,
-    footer > b {
-      font:
-        600 11px/1.6 ui-monospace,
-        monospace;
-      letter-spacing: 1px;
-      color: var(--muted);
-    }
-    button,
-    input,
-    select,
-    dialog {
-      background: var(--btn-bg);
-      border-color: var(--btn-border);
-      color: var(--text);
-    }
-    button:hover:not(:disabled) {
-      background: var(--bg-hover-btn);
-    }
-    .item {
-      background: transparent;
-    }
-    .item.active,
-    .chosen {
-      background: var(--active-bg);
-      box-shadow: inset 0 0 0 1px var(--active-border);
-      color: var(--active-text);
-      border-color: transparent;
-    }
-    .item b {
-      font-size: 15px;
-    }
-    .item small {
-      color: var(--muted);
-    }
-    .icon {
-      background: #392827;
-      color: #ff9f70;
-    }
-    .i1 {
-      background: #182d47;
-      color: #87cfff;
-    }
-    .i2 {
-      background: #272540;
-      color: #c3a4ff;
-    }
-    .dot {
-      background: #ffbd78;
-    }
-    article {
-      padding: 21px 28px;
-    }
-    .pill {
-      background: var(--pill-bg);
-      color: var(--pill-text);
-      border: 1px solid var(--pill-border);
-      border-radius: 20px;
-      padding: 2px 10px;
-    }
-    h1 + .pill {
-      background: var(--pill-bg);
-      color: var(--pill-text);
-      border-color: var(--pill-border);
-    }
-    .hero {
-      margin-top: 15px;
-      border: 1px solid var(--hero-border);
-      border-radius: 15px;
-      background: var(--hero-bg);
-    }
-    .routeMap {
-      position: relative;
-      overflow: hidden;
-      --route-color: var(--map-route);
-    }
-    .routeMap.preview {
-      --route-color: var(--map-preview);
-    }
-    .mapLand { stroke: var(--map-land); }
-    .mapRouteGlow, #routeCurve { stroke: var(--route-color); }
-    .mapPin { stroke: var(--route-color); }
-    .mapPinRing, .mapPinCore { fill: var(--route-color); }
-    .mapPinArrow { stroke: var(--route-color); }
-    .mapLabelBg { fill: var(--map-label-bg); }
-    .mapLabelText { fill: var(--route-color); }
-    .mapDevice, .mapOrigin { stroke: var(--map-device); }
-    .mapOrigin, .mapDeviceBg { fill: var(--map-label-bg); }
-    .mapDeviceText { fill: var(--map-device); }
-    .routeSignal {
-      pointer-events: none;
-      position: absolute;
-      top: -3px;
-      left: -3px;
-      width: 6px;
-      height: 6px;
-      opacity: 0;
-      border-radius: 50%;
-      background: white;
-      color: var(--route-color);
-      box-shadow: 0 0 3px 2px currentColor, 0 0 12px 4px currentColor;
-    }
-    svg.ocean {
-      display: block;
-      width: 100%;
-      background:
-        linear-gradient(#87d5ff0a 1px, transparent 1px),
-        linear-gradient(90deg, #87d5ff0a 1px, transparent 1px);
-      background-size: 32px 32px;
-    }
-    .route {
-      margin: 0;
-      border: none;
-      border-radius: 0;
-      border-top: 1px solid var(--hero-border);
-      background: var(--route-bg);
-      padding: 12px 23px;
-      grid-template-columns: 1fr 66px 1fr;
-    }
-    .route small {
-      color: var(--muted);
-      font-size: 12px;
-    }
-    .node,
-    .route select {
-      font:
-        600 17px/1.45 ui-monospace,
-        monospace;
-      color: var(--blue);
-      margin: 3px 0;
-    }
-    .route select {
-      color: var(--map-preview);
-      background: var(--btn-bg);
-      border-color: var(--btn-border);
-      padding: 5px 9px;
-    }
-    .arrow {
-      color: var(--muted);
-    }
-    .route > div:first-child small:first-child:before,
-    .route label:before {
-      content: "";
-      display: inline-block;
-      width: 23px;
-      vertical-align: middle;
-      border-top: 2px solid var(--map-route);
-      margin-right: 8px;
-    }
-    .route label:before {
-      border-top: 2px dashed var(--map-preview);
-    }
-    .rail {
-      color: var(--muted);
-      margin-top: 10px;
-      font-size: 12px;
-    }
-    .checkhead {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin: 15px 0 9px;
-      flex-wrap: wrap;
-    }
-    .checkhead h2 {
-      margin: 0;
-      font-size: 16px;
-      font-weight: 650;
-      color: var(--text);
-    }
-    .pill.report {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      min-height: 26px;
-      padding: 2px 11px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 560;
-      background: var(--pill-bg);
-      color: var(--pill-text);
-      border: 1px solid var(--pill-border);
-      transition: border-color 0.15s, background 0.15s;
-    }
-    .pill.report:hover:not(:disabled) {
-      background: var(--pill-hover-bg);
-      border-color: var(--pill-hover-border);
-      color: var(--pill-hover-text);
-    }
-    .pill.report:disabled {
-      opacity: 1;
-      background: var(--pill-disabled-bg);
-      border-color: var(--pill-disabled-border);
-      color: var(--subtle);
-    }
-    .reportCount {
-      font-variant-numeric: tabular-nums;
-      font-weight: 600;
-    }
-    .reportSep {
-      opacity: 0.45;
-    }
-    .checkhead .restoreBtn {
-      color: var(--muted);
-      font-size: 13px;
-    }
-    .checkhead .restoreBtn:hover:not(:disabled) {
-      color: var(--blue);
-      background: var(--bg-hover);
-    }
-    .addBtn {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      font-size: 13px;
-      min-height: 32px;
-      padding: 0 12px;
-    }
-    .box {
-      background: var(--bg-card);
-      border-color: var(--line);
-    }
-    .line {
-      gap: 12px;
-      padding: 8px 16px;
-      min-height: 50px;
-      border-top-color: var(--line);
-      transition: background 0.14s ease;
-    }
-    .line:hover {
-      background: var(--bg-hover);
-    }
-    .baselineCheck {
-      background: var(--bg-card-base);
-    }
-    .symbol {
-      display: grid;
-      place-items: center;
-      width: 32px;
-      height: 32px;
-      flex-shrink: 0;
-      background: var(--symbol-bg);
-      border: 1px solid var(--symbol-border);
-      border-radius: 8px;
-      color: var(--symbol-color);
-    }
-    .line:has(button.status[aria-expanded="true"]) .symbol {
-      border-color: var(--line-open-accent);
-      color: var(--blue);
-    }
-    .line:has(button.status.bad[aria-expanded="true"]) .symbol {
-      border-color: #6b3844;
-      color: #ffb0b8;
-    }
-    .line .grow {
-      flex: 1;
-      min-width: 0;
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .line .grow b {
-      flex: 0 0 132px;
-      font-size: 14px;
-      font-weight: 560;
-      color: var(--text);
-    }
-    .line .grow small {
-      flex: 1;
-      min-width: 0;
-      display: block;
-      font-size: 13px;
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-      overflow-wrap: anywhere;
-    }
-    .line .status {
-      min-width: 86px;
-      height: 28px;
-      flex-shrink: 0;
-      margin-right: 8px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      padding: 0 10px;
-      border-radius: 7px;
-      font-size: 12px;
-      font-weight: 560;
-      line-height: 1;
-      white-space: nowrap;
-    }
-    .line button.status {
-      min-height: 28px;
-    }
-    .line button.status.ok {
-      color: #60ecc2;
-      background: #103230;
-      border: 1px solid #276b5c;
-    }
-    .line button.status.ok:hover:not(:disabled) {
-      color: #84f8d6;
-      background: #153f3c;
-      border-color: #4cd8b0;
-    }
-    .line button.status.bad {
-      color: #ff929c;
-      background: #331922;
-      border: 1px solid #6f3542;
-    }
-    .line button.status.bad:hover:not(:disabled) {
-      color: #ffb2b9;
-      background: #401f2b;
-      border-color: #ff929c;
-    }
-    .line small.status {
-      color: var(--muted);
-      background: var(--status-wait-bg);
-      border: 1px dashed var(--status-wait-border);
-      font-weight: 500;
-    }
-    .line button.status .chevron {
-      flex-shrink: 0;
-      transition: transform 0.16s ease;
-    }
-    .line button.status[aria-expanded="true"] .chevron {
-      transform: rotate(180deg);
-    }
-    .rowActions {
-      flex: 0 0 92px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      white-space: nowrap;
-    }
-    .requiredTag {
-      font-size: 12px;
-      color: var(--subtle);
-    }
-    .ok {
-      color: #60ecc2;
-    }
-    .bad,
-    button.del {
-      color: #ff929c;
-    }
-    .line .del {
-      color: #d68b98;
-    }
-    .line .del:hover:not(:disabled) {
-      color: #ff929c;
-      background: #331922;
-    }
-    .actions {
-      margin-top: 13px;
-    }
-    .actions button[onclick="run()"],
-    button.primary:not(:disabled) {
-      background: var(--blue);
-      color: #061b1b;
-      border-color: transparent;
-      font-weight: 650;
-      box-shadow: 0 3px 18px #0003;
-    }
-    .actions button[onclick="run()"]:hover:not(:disabled),
-    button.primary:hover:not(:disabled) {
-      background: var(--primary-hover);
-      color: #061b1b;
-    }
-    button.primary:disabled {
-      background: var(--btn-bg);
-      color: var(--subtle);
-    }
-    summary {
-      cursor: pointer;
-    }
-    .hint {
-      font-size: 12px;
-    }
-    footer {
-      margin-top: 25px;
-      padding: 19px 8px 8px;
-      background: transparent;
-    }
-    footer > .grow {
-      display: none;
-    }
-    #cases {
-      width: 100%;
-      display: grid;
-      gap: 5px;
-    }
-    #cases button {
-      text-align: left;
-      padding: 7px 12px;
-    }
-    #cases button:before {
-      content: "○";
-      margin-right: 8px;
-    }
-    #cases button.chosen:before {
-      content: "◉";
-    }
-    footer > button {
-      width: 100%;
-      background: transparent;
-      color: var(--muted);
-    }
-    #guide {
-      font-size: 12px;
-    }
-    .asidefoot {
-      margin: 20px 8px 0;
-    }
-    dialog {
-      border: 1px solid #34506a;
-    }
-    dialog::backdrop {
-      background: #020913b8;
-      backdrop-filter: blur(5px);
-    }
-    @media (min-width: 881px) {
-      .line .grow {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-      }
-      .line {
-        min-height: 50px;
-      }
-    }
-    @media (max-width: 1200px) {
-      #shell {
-        margin: 8px;
-      }
-    }
-    @media (max-width: 880px) {
-      main {
-        display: flex;
-        flex-direction: column;
-      }
-      aside {
-        display: contents;
-      }
-      .brand {
-        display: none;
-      }
-      nav#apps {
-        display: flex !important;
-        padding: 8px;
-      }
-      footer {
-        order: 3;
-        padding: 12px;
-        margin: 0;
-      }
-      #cases {
-        display: flex;
-        width: auto;
-        flex-wrap: wrap;
-      }
-      footer > button {
-        width: auto;
-      }
-      article {
-        padding: 15px;
-      }
-      .route {
-        grid-template-columns: 1fr 28px 1fr;
-      }
-      .node,
-      .route select {
-        font-size: 14px;
-      }
-    }
-    @media (max-width: 880px) {
-      .line .grow {
-        display: block;
-      }
-      .line .grow b {
-        display: block;
-        margin-bottom: 2px;
-      }
-    }
-    @media (max-width: 590px) {
-      .route {
-        grid-template-columns: 1fr;
-        padding: 12px;
-      }
-      svg.ocean {
-        width: 100%;
-      }
-      .line {
-        flex-wrap: wrap;
-        gap: 8px 10px;
-        padding: 10px 12px;
-      }
-      .line .grow {
-        flex: 1 0 100%;
-      }
-      .line .status {
-        margin-right: 0;
-      }
-      .rowActions {
-        flex: 0 0 auto;
-        margin-left: auto;
-      }
-      .checkhead .pill {
-        display: none;
-      }
-      .rail {
-        display: block;
-      }
-      .symbol {
-        display: none;
-      }
-      .item {
-        padding: 8px 2px;
-      }
-      .line small {
-        font-size: 11px;
-      }
-    }
-    @media (min-width: 881px) and (max-height: 1000px) {
-      svg.ocean {
-        max-height: 210px;
-      }
-      .line {
-        min-height: 43px;
-        padding-block: 4px;
-      }
-      .route {
-        padding-block: 6px;
-      }
-      article {
-        padding-block: 13px;
-      }
-      .asidefoot {
-        margin-top: 10px;
-      }
-      .brand {
-        margin-bottom: 14px;
-      }
-    }
-    button.resultLink,
-    button.status {
-      padding: 4px 7px;
-      background: transparent;
-      border-color: currentColor;
-      border-radius: 7px;
-      font-size: 12px;
-      min-height: 28px;
-    }
-    button.status {
-      min-width: 84px;
-    }
-    button.resultLink {
-      border: 0;
-      padding-left: 0;
-      font-size: 13px;
-    }
-    .report {
-      min-height: 26px;
-    }
-    .report:disabled {
-      opacity: 1;
-    }
-    .geoBar {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 10px 14px 0;
-      flex-wrap: wrap;
-    }
-    .geoBar button {
-      font-size: 12px;
-      padding: 4px 10px;
-      min-height: 28px;
-    }
-    #origin {
-      max-width: 180px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      color: var(--map-device);
-    }
-    .geoBar small {
-      margin-left: auto;
-      font-size: 12px;
-    }
-    .geoBar .candidate {
-      color: var(--map-preview);
-      border-color: var(--preview-border);
-      background: var(--preview-bg);
-    }
-    .journey {
-      font-size: 13px;
-      text-align: center;
-      padding: 6px 8px 11px;
-      color: var(--text);
-    }
-    .journey b {
-      color: var(--map-route);
-    }
-    .journey.preview b {
-      color: var(--map-preview);
-    }
-    .evidence {
-      overflow-wrap: anywhere;
-    }
-    .evidence p {
-      margin: 4px 0;
-      color: var(--text);
-    }
-    .evidence small {
-      display: block;
-      margin-top: 7px;
-      font-size: 12px;
-      color: var(--subtle);
-    }
-    .evidence b {
-      display: block;
-      margin-bottom: 6px;
-      color: var(--text);
-    }
-    .evidence .kvLabel {
-      display: inline-block;
-      min-width: 38px;
-      color: var(--subtle);
-    }
-    @media (max-width: 620px) {
-      .geoBar small {
-        margin: 0;
-      }
-      .geoBar {
-        padding: 9px;
-      }
-      .journey {
-        font-size: 12px;
-      }
-      .checkhead button.report {
-        display: inline-flex;
-      }
-      .line .status {
-        margin-right: 0;
-      }
-      svg.ocean {
-        min-height: 105px;
-      }
-    }
-    .inspect:not([hidden]) {
-      display: grid;
-      grid-template-columns: 1.3fr 1fr;
-      gap: 16px;
-      background: var(--inspect-bg);
-      border-top: 1px solid var(--inspect-line);
-      border-left: 3px solid var(--line-open-accent);
-      padding: 12px 16px 14px 60px;
-      font-size: 13px;
-    }
-    .inspect.bad:not([hidden]) {
-      border-left-color: #e27885;
-      background: #171421;
-    }
-    .trace {
-      border-left: 1px solid var(--line);
-      padding-left: 16px;
-      overflow-wrap: anywhere;
-      color: var(--text);
-    }
-    .trace small,
-    .trace b {
-      display: block;
-      margin: 6px 0 2px;
-      font-size: 12px;
-      color: var(--subtle);
-    }
-    .trace small:first-child {
-      margin-top: 0;
-    }
-    .trace b {
-      color: var(--blue);
-    }
-    .permission,
-    .picker {
-      min-width: 0;
-    }
-    .permission small,
-    .connect {
-      display: block;
-    }
-    .connect {
-      width: 100%;
-      margin: 7px 0;
-      color: #d3bcff;
-      background: #25213c;
-      border-color: #645492;
-    }
-    .permission p {
-      font-size: 13px;
-      margin: 7px 0;
-      color: #c0cde3;
-    }
-    .picker .link {
-      min-height: 24px;
-      font-size: 12px;
-      padding: 0;
-    }
-    .picker input {
-      width: 100%;
-      margin: 4px 0;
-      background: var(--bg-input);
-      border-color: var(--preview-border);
-    }
-    .selection {
-      color: var(--map-preview);
-      font-size: 13px;
-      font-weight: 600;
-      overflow-wrap: anywhere;
-    }
-    .routeField {
-      position: relative;
-    }
-    #matches {
-      position: absolute;
-      top: 100%;
-      inset-inline: 0;
-      z-index: 5;
-      max-height: min(270px, var(--space, 270px));
-      overscroll-behavior: contain;
-      box-shadow: 0 16px 38px #0009, 0 0 0 1px var(--btn-border);
-      overflow: auto;
-      background: var(--bg-chrome);
-      border: 1px solid var(--btn-border);
-      border-radius: 8px;
-      padding: 4px;
-    }
-    #matches.above {
-      top: auto;
-      bottom: 100%;
-    }
-    #matches button {
-      width: 100%;
-      text-align: left;
-      padding: 5px 9px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      border: 0;
-      background: transparent;
-      flex-wrap: wrap;
-    }
-    #matches button:hover,
-    #matches button:focus {
-      background: var(--bg-hover);
-      outline-offset: -2px;
-    }
-    @media (max-width: 700px) {
-      .inspect:not([hidden]) {
-        grid-template-columns: 1fr;
-        padding: 10px 14px;
-        gap: 10px;
-      }
-      .trace {
-        border-left: 0;
-        border-top: 1px solid var(--line);
-        padding-left: 0;
-        padding-top: 10px;
-      }
-    }
-    /* Keep the disclosure keyboard-accessible while extending its hit area across the row. */
-    .line:has(button.status) {
-      position: relative;
-      isolation: isolate;
-    }
-    .line button.status::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      cursor: pointer;
-    }
-    .line button.status:focus-visible {
-      outline: none;
-    }
-    .line button.status:focus-visible::after {
-      outline: 2px solid var(--blue);
-      outline-offset: -2px;
-    }
-    .line button.link {
-      position: relative;
-      z-index: 1;
-    }
-    .line:has(button.status[aria-expanded="true"]) {
-      background: var(--line-open-bg);
-      box-shadow: inset 3px 0 var(--line-open-accent);
-    }
-    .line:has(button.status.bad[aria-expanded="true"]) {
-      background: #241a26;
-      box-shadow: inset 3px 0 #e27885;
-    }
-    .timing {
-      border-radius: 0 0 14px 14px;
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      flex-wrap: wrap;
-      padding: 11px 22px;
-      border-top: 1px solid var(--hero-border);
-      background: var(--timing-bg);
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .timing strong {
-      font:
-        600 15px ui-monospace,
-        monospace;
-      color: #d9eaff;
-      white-space: nowrap;
-    }
-    .timing .normal { color: #f4d77b; }
-    .timing .slow { color: #ffad64; }
-    .timing .failed {
-      color: #ff9e8d;
-    }
-    .timing .fast {
-      color: #62e7d3;
-    }
-    .timing span {
-      display: flex;
-      align-items: baseline;
-      gap: 7px;
-    }
-    .timing span + span {
-      padding-left: 15px;
-      border-left: 1px solid #314457;
-    }
-    @media (max-width: 700px) {
-      .timing {
-        gap: 8px;
-        padding: 10px;
-      }
-      .timing span {
-        flex-direction: column;
-        gap: 3px;
-      }
-      .timing span + span {
-        padding-left: 8px;
-      }
-      .timing strong {
-        font-size: 13px;
-      }
-    }
-    #shell {
-      margin: 0 auto;
-      max-width: 1400px;
-      border-radius: 0;
-      border: 0;
-      min-height: 100vh;
-    }
-    body {
-      background: var(--bg-shell);
-    }
-    #shell {
-      max-width: none;
-      height: 100vh;
-      display: flex;
-      flex-direction: column;
-    }
-    main {
-      overflow-y: auto;
-      flex: 1;
-    }
-    header {
-      --app-region: drag;
-      min-height: 48px;
-      padding: 0 24px 0 16px;
-      background: linear-gradient(100deg, var(--bg-chrome) 15%, var(--bg-shell) 55%, var(--bg-header-end));
-      user-select: none;
-      -webkit-user-select: none;
-    }
-    header .identity {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      padding: max(10px, var(--mygo-titlebar-height, 36px)) 0 10px;
-      min-width: 0;
-    }
-    header b {color: var(--text); font-size: 15px}
-    header img {border-radius: 7px}
-    .themeSwitch {
-      --app-region: no-drag;
-      display: inline-flex;
-      align-items: center;
-      gap: 2px;
-      padding: 2px;
-      border-radius: 9px;
-      background: var(--bg-shell);
-      border: 1px solid var(--btn-border);
-      flex-shrink: 0;
-    }
-    .themeSwitch button {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      min-height: 24px;
-      padding: 2px 8px;
-      border-radius: 6px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--muted);
-      font-size: 12px;
-      line-height: 1.2;
-      white-space: nowrap;
-    }
-    .themeSwitch button:hover:not(:disabled) {
-      background: var(--bg-hover);
-      border-color: transparent;
-      color: var(--text);
-    }
-    .themeSwitch button[aria-pressed="true"] {
-      background: var(--btn-bg);
-      border-color: var(--blue);
-      color: var(--text);
-      font-weight: 600;
-    }
-    .themeSwitch .swatch {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
-    .themeSwitch button[data-theme-opt="ocean"] .swatch { background: #5ce9d2; }
-    .themeSwitch button[data-theme-opt="violet"] .swatch { background: #a78bfa; }
-    .themeSwitch button[data-theme-opt="amber"] .swatch { background: #f5b856; }
-    .headerNote {
-      white-space: nowrap;
-    }
-    @media (max-width: 960px) {
-      .headerNote { display: none; }
-    }
-    .batch {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      font-size: 13px;
-      line-height: 20px;
-      color: #b4c9d6;
-      cursor: pointer;
-    }
-    .batch input {
-      width: 16px;
-      height: 16px;
-      min-height: 0;
-      padding: 0;
-      margin: 0;
-      accent-color: var(--blue);
-    }
-    article {
-      padding: 20px 26px;
-    }
-    #message {
-      background: #392d20;
-      color: #ffd695;
-      padding: 12px;
-      border-radius: 9px;
-      margin-bottom: 12px;
-      overflow-wrap: anywhere;
-    }
-    #tools button {
-      margin: 0;
-    }
-    .item {
-      padding: 9px 11px;
-    }
-    .item b {
-      font-size: 14px;
-    }
-    .line .grow small,
-    .selection,
-    .node,
-    .journey,
-    .trace,
-    dialog {
-      overflow-wrap: anywhere;
-    }
-    #tools {
-      margin-top: 13px;
-    }
-    .actions {
-      position: sticky;
-      bottom: 0;
-      background: var(--bg-shell);
-      z-index: 2;
-      padding: 12px 0;
-    }
-
-    .inspect[hidden] {
-      display: none;
-    }
-    .route {
-      grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr);
-    }
-    aside {
-      padding-top: 21px;
-    }
-    .brand {
-      margin-bottom: 20px;
-    }
-    .gate {
-      max-width: 660px;
-      margin: 9vh auto 0;
-      padding: 28px;
-      background: var(--bg-card-base);
-      border-radius: 18px;
-      border: 1px solid var(--btn-border);
-    }
-    .gate p {
-      line-height: 1.8;
-      margin: 13px 0;
-      color: #c2d0e1;
-    }
-    dialog {
-      max-height: 85vh;
-      overflow: auto;
-    }
-    dialog input[type="checkbox"] {
-      display: inline-block;
-      width: auto;
-      vertical-align: middle;
-      margin: 0 10px 0 0;
-    }
-    select,
-    button,
-    input {
-      max-width: 100%;
-    }
-    #lookup {
-      flex: 1;
-      min-width: 130px;
-    }
-    #tools .link {
-      padding: 4px;
-    }
-    @media (max-width: 880px) {
-      aside {
-        display: contents;
-      }
-      nav#apps {
-        flex-wrap: wrap;
-      }
-      nav .item {
-        width: auto;
-      }
-      #tools button {
-        width: auto;
-      }
-    }
-    dialog:has(#locationForm) {
-      width: min(460px, 94vw);
-      padding: 24px 24px 18px;
-      background: #121f2e;
-      border-color: #32475d;
-      box-shadow: 0 24px 78px #0007;
-    }
-    #locationForm h2 { margin: 0; font-size: 18px; }
-    #locationForm p { margin: 4px 0 0; font-size: 13px; }
-    #locationForm .pin {
-      padding: 9px;
-      border-radius: 12px;
-      color: #69e6ce;
-      background: #163b40;
-    }
-    #locationForm label { margin: 0; font-size: 13px; }
-    .locationModes, .cityGrid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-    .locationModes {
-      background: #0a1420;
-      border-radius: 10px;
-      margin: 21px 0 16px;
-      padding: 4px;
-      gap: 4px;
-    }
-    .locationModes button { border: none; background: transparent; color: #a6b8cb; }
-    .locationModes button[aria-pressed="true"] {
-      color: #eff8ff;
-      background: #293c50;
-      box-shadow: 0 1px 4px #0004;
-    }
-    .cityGrid { grid-template-columns: repeat(4, 1fr); }
-    .cityGrid button { padding: 8px 4px; }
-    .cityGrid button[aria-pressed="true"] {
-      color: #75f3d9;
-      border-color: #4fcdb6;
-      background: #153b40;
-      font-weight: 600;
-    }
-    #locationForm [hidden], #locationError:empty { display: none; }
-    #locationForm .locationHint { margin-top: 12px; color: #a3b6ca; font-size: 12px; }
-    #locationForm input {
-      background: #0c1724;
-      min-width: 0;
-      font-variant-numeric: tabular-nums;
-    }
-    #locationForm .coordinates { margin-top: 12px; }
-    .coordinates label { min-width: 0; flex: 1; }
-    .locationButtons {
-      margin-top: 20px;
-      padding-top: 16px;
-      border-top: 1px solid #2b3d50;
-      justify-content: flex-end;
-    }
-    .locationButtons button { padding: 7px 16px; white-space: nowrap; }
-    #clearLocation { margin-right: auto; padding-inline: 0; color: #a6b8cb; }
-    #clearLocation:hover { color: #e4edf6; background: none; }
-    #version {
-      --app-region: no-drag;
-      font-size: 12px;
-      color: var(--muted);
-      background: var(--btn-bg);
-      padding: 2px 9px;
-      min-height: 24px;
-      border: 1px solid var(--btn-border);
-      border-radius: 12px;
-      white-space: nowrap;
-    }
-    #version.available { color: var(--blue); border-color: var(--blue); }
-    #updates { width: min(540px, 92vw); padding: 24px; overflow: hidden; }
-    #updates[open] { display: flex; flex-direction: column; }
-    #updates h2, #updates p { margin: 0; }
-    #updateIcon { border-radius: 10px; }
-    #updates .muted { font-size: 13px; line-height: 1.7; }
-    #updates label { margin: 12px 0 2px; }
-    #updates #updateStatus { margin: 18px 0 12px; font-weight: 600; }
-    #releaseList { overflow: auto; padding-right: 6px; min-height: 48px; }
-    #releaseList section { padding: 12px 16px; background: #0c1a29; border-radius: 12px; }
-    #releaseList section + section { margin-top: 8px; }
-    #releaseList b { color: #68e7ce; }
-    #releaseList p { margin-top: 6px; color: #c5d4e2; white-space: pre-wrap; line-height: 1.8; }
-    #updates .updateButtons { margin-top: 18px; justify-content: flex-end; }
-    dialog:has(#guardPanel) { width: min(720px, 92vw); max-height: 88vh; overflow: auto; }
-    #guardPanel h3 { margin: 18px 0 8px; font-size: 15px; }
-    #guardSteps { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; }
-    #guardSteps div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 6px 0; }
-    #guardPanel textarea { width: 100%; height: 240px; font: 12px monospace; background: #101929; color: inherit; }
-    #guardPanel select { margin: 0; }
-    #guardPanel p { line-height: 1.55; }
-  </style>
-  <div id="shell">
-    <header>
-      <div class="identity">
-        <img src="data:image/png;base64,ICON_DATA" alt="" width="26" height="26" />
-        <b>RouteCheck</b>
-        <button id="version" title="版本与更新" aria-haspopup="dialog" disabled>版本信息</button>
-      </div>
-      <span class="grow"></span>
-      <span class="headerNote">本地副本 · 不改运行线路</span>
-      <div class="themeSwitch" role="group" aria-label="主题色">
-        <button type="button" data-theme-opt="ocean" aria-pressed="true"><span class="swatch" aria-hidden="true"></span>深海青</button>
-        <button type="button" data-theme-opt="violet" aria-pressed="false"><span class="swatch" aria-hidden="true"></span>星夜紫</button>
-        <button type="button" data-theme-opt="amber" aria-pressed="false"><span class="swatch" aria-hidden="true"></span>琥珀金</button>
-      </div>
-    </header>
-    <main>
-      <aside>
-        <div class="caption">应用配置　 /　 APPS</div>
-        <nav id="apps" style="display: contents"></nav>
-        <footer id="tools"></footer>
-        <div class="grow"></div>
-        <div class="asidefoot" id="connection"></div>
-      </aside>
-      <article>
-        <div id="message" role="status" hidden></div>
-        <div id="view"></div>
-      </article>
-    </main>
-  </div>
-  <dialog id="updates" aria-labelledby="updateTitle">
-    <div class="row">
-      <img id="updateIcon" alt="" width="40" height="40" />
-      <div><h2 id="updateTitle">版本与更新</h2><p id="runningVersion" class="muted"></p></div>
-    </div>
-    <p id="updateStatus" role="status"></p>
-    <div id="releaseList" tabindex="0" aria-label="更新记录"></div>
-    <label><input type="checkbox" id="checkOnLaunch">启动时检查新版本</label>
-    <p class="muted" id="updateHint"></p>
-    <div class="row updateButtons">
-      <button id="closeUpdates">关闭</button>
-      <button id="checkUpdates">检查更新</button>
-      <button id="installUpdate" class="primary" hidden>下载并安装</button>
-    </div>
-  </dialog>
-  <dialog id="modal"></dialog>
-  <script>
     // Coordinates describe the city or country reference, never the server rack.
     const places = {
       KR: ["韩国", 127.8, 36.5, "国家参考"],
@@ -2057,14 +220,29 @@
       const list = $("matches");
       if (!list || list.hidden) return;
       const rect = $("route").getBoundingClientRect();
-      const above = rect.top - document.querySelector("header").getBoundingClientRect().bottom - 12;
-      const below = innerHeight - rect.bottom - 12;
+      const narrow = window.innerWidth <= 880;
+      const scroller = narrow ? document.querySelector("main") : (document.querySelector(".article-scroll") || document.querySelector("main"));
+      const sr = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      let topBound = Math.max(0, sr.top);
+      let bottomBound = Math.min(innerHeight, sr.bottom);
+      if (narrow) {
+        const hdr = document.querySelector("header");
+        if (hdr) topBound = Math.max(topBound, hdr.getBoundingClientRect().bottom);
+      } else {
+        const stickyHead = document.querySelector(".scene-sticky-header");
+        const stickyFoot = document.querySelector(".sticky-actions");
+        if (stickyHead) topBound = Math.max(topBound, stickyHead.getBoundingClientRect().bottom);
+        if (stickyFoot) bottomBound = Math.min(bottomBound, stickyFoot.getBoundingClientRect().top);
+      }
+      const above = rect.top - topBound - 12;
+      const below = bottomBound - rect.bottom - 12;
       const up = below < 210 && above > below;
       list.classList.toggle("above", up);
-      list.style.setProperty("--space", Math.max(48, up ? above : below) + "px");
+      list.style.setProperty("--space", Math.max(48, Math.floor(up ? above : below)) + "px");
     }
     window.addEventListener("resize", positionRoutes);
     document.querySelector("main").addEventListener("scroll", positionRoutes);
+    document.querySelector("article").addEventListener("scroll", positionRoutes, { capture: true });
     document.addEventListener("focusin", (e) => {
       if ($("matches") && !e.target.closest(".routeField")) closeRoutes();
     });
@@ -2077,7 +255,7 @@
       if (e.key === "ArrowDown" || e.key === "Enter") {
         e.preventDefault();
         searchRoutes();
-        const first = $("matches").querySelector("button");
+        const first = $("matches").querySelector("button.match-opt");
         if (e.key === "Enter") first?.click();
         else first?.focus();
       }
@@ -2090,12 +268,19 @@
       if (e.key === "Escape") {
         $("route").focus();
         closeRoutes();
+        return;
       }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        const next = e.key === "ArrowDown" ? e.target.nextElementSibling : e.target.previousElementSibling;
-        if (next) next.focus();
-        else if (e.key === "ArrowUp") $("route").focus();
+        const opts = [...$("matches").querySelectorAll("button.match-opt")];
+        const i = opts.indexOf(e.target);
+        if (e.key === "ArrowDown") {
+          const next = i < 0 ? opts[0] : opts[i + 1];
+          next?.focus();
+        } else {
+          if (i <= 0) $("route").focus();
+          else opts[i - 1]?.focus();
+        }
       }
     });
     function edit(j) {
@@ -2108,7 +293,11 @@
         $("value").innerHTML =
           "<label>" +
           ["期望地区", "期望 IPv4 地址", "最长耗时（毫秒）", "本地匹配域名", "本地 DNS 策略域名"][k] +
-          '<input id="expected" required maxlength="253"></label><small>' +
+          '<input id="expected" required maxlength="253"></label>' +
+          (k === 2
+            ? '<div class="preset-chips"><button type="button" data-ms="1500">1500 ms · 优秀</button><button type="button" data-ms="3000">3000 ms · 默认</button><button type="button" data-ms="5000">5000 ms · 宽松</button></div>'
+            : "") +
+          "<small>" +
           [
             "填两位地区码或「自动」跟随线路",
             "填写公网 IPv4，每段数字不能有前导零",
@@ -2117,6 +306,12 @@
             "仅比对本地策略，不查询 DNS",
           ][k] +
           "</small>";
+        for (const btn of $("value").querySelectorAll(".preset-chips button")) {
+          btn.onclick = () => {
+            $("expected").value = btn.dataset.ms;
+            $("expected").focus();
+          };
+        }
         $("expected").value = k === r[0] ? r[1] : ["自动", "", String(defaultCheckMs), targets[idx], targets[idx]][k];
         $("error").textContent = "";
       }
@@ -2250,6 +445,8 @@
         });
         if (id !== generation) return;
         originPoint = location;
+        nodeProbes.clear();
+        routeRegion = "ALL";
         snapshot = data.Snapshot;
         saved = data.Saved || [];
         undo = data.CanUndo;
@@ -2263,10 +460,28 @@
       all = [];
       saved = [];
       undo = false;
+      nodeProbes.clear();
+      routeRegion = "ALL";
       modal.close();
       message();
       render();
       await call("Revoke");
+    }
+    let routeRegion = "ALL";
+    let nodeProbes = new Map();
+    function nodeProbeKey(n) {
+      if (!n) return "";
+      return n.Hops?.length ? JSON.stringify(n.Hops) : n.Name;
+    }
+    function recordProbe(nodeName, m) {
+      const n = findNode(nodeName);
+      if (!n || !m) return;
+      nodeProbes.set(nodeProbeKey(n), { cc: m.Country || "", ms: m.Total || 0, timeout: !!m.Timeout, failure: m.Failure || "" });
+    }
+    function setRouteRegion(region) {
+      routeRegion = region;
+      searchRoutes();
+      $("route")?.focus();
     }
     let pendingInvalidation = Promise.resolve();
     function invalidate(s) {
@@ -2283,15 +498,41 @@
       message();
       render();
     }
+    function probeTagHtml(n) {
+      const p = nodeProbes.get(nodeProbeKey(n));
+      if (!p) return "";
+      if (p.timeout || p.failure || !p.ms) return '<span class="probe-tag">未完成</span>';
+      const cls = p.ms <= 1500 ? "fast" : p.ms <= defaultCheckMs ? "normal" : "slow";
+      return `<span class="probe-tag ${cls}">${esc((p.cc ? p.cc + " · " : "") + p.ms + " ms")}</span>`;
+    }
     function searchRoutes() {
       const list = $("matches"),
         q = $("route").value.trim().toLowerCase();
       list.hidden = false;
       $("route").setAttribute("aria-expanded", "true");
       positionRoutes();
-      list.innerHTML =
+      const chips = [
+        ["ALL", "全部"],
+        ["US", "美国 US"],
+        ["JP", "日本 JP"],
+        ["SG", "新加坡 SG"],
+        ["HK", "香港 HK"],
+        ["PROBED", "已测速"],
+      ]
+        .map(
+          ([k, label]) =>
+            `<button type="button" class="rchip ${routeRegion === k ? "active" : ""}" onclick="setRouteRegion('${k}')">${label}</button>`,
+        )
+        .join("");
+      const opts =
         (snapshot.Nodes || [])
           .map((n, i) => {
+            if (routeRegion === "PROBED") {
+              if (!nodeProbes.has(nodeProbeKey(n))) return "";
+            } else if (routeRegion !== "ALL") {
+              const regions = n.Regions || [];
+              if (!regions.includes(routeRegion) && !n.Name.toUpperCase().includes(routeRegion)) return "";
+            }
             if (
               ![n.Name, chain(n.Name), ...(n.Hops || []), ...(n.Regions || [])]
                 .join(" ")
@@ -2299,9 +540,10 @@
                 .includes(q)
             )
               return "";
-            return `<button onclick="pick(${i})" class="${n.Name === state().to ? "chosen" : ""}">${esc(n.Name)}<small>${esc(chain(n.Name))}</small></button>`;
+            return `<button type="button" onclick="pick(${i})" class="match-opt ${n.Name === state().to ? "chosen" : ""}"><span>${esc(n.Name)} <small>${esc(chain(n.Name))}</small></span>${probeTagHtml(n)}</button>`;
           })
-          .join("") || "<small>没有匹配的线路</small>";
+          .join("") || '<small style="display:block;padding:6px">没有匹配的线路</small>';
+      list.innerHTML = `<div class="region-chips">${chips}</div>${opts}`;
     }
     function resetDraft() {
       const s = state();
@@ -2334,6 +576,10 @@
       modal.showModal();
       modal.scrollTop = 0;
     }
+    function isValidDraft(s) {
+      const node = findNode(s.to);
+      return !!(node && !node.Problem && s.rows.length > 0 && snapshot?.Mode === "rule");
+    }
     function check() {
       const s = state();
       task(async (id) => {
@@ -2343,6 +589,7 @@
         if (id !== generation) return;
         if (fresh) {
           snapshot = fresh;
+          nodeProbes.clear();
           for (const item of all) {
             item.live = fresh.Current[item.app];
             item.report = null;
@@ -2361,6 +608,88 @@
         );
       });
     }
+    function checkBatch() {
+      task(async (id) => {
+        await pendingInvalidation;
+        if (id !== generation) return;
+        const fresh = await call("RefreshForPreview");
+        if (id !== generation) return;
+        if (fresh) {
+          snapshot = fresh;
+          nodeProbes.clear();
+          for (const item of all) {
+            item.live = fresh.Current[item.app];
+            item.report = null;
+            item.until = 0;
+          }
+        }
+        const batch = all.filter((x) => x.included && isValidDraft(x));
+        if (!batch.length) return message("没有可检查的已选应用");
+        const plans = batch.map(plan);
+        const diffs = await Promise.all(plans.map((p) => call("Preview", p)));
+        if (id !== generation) return;
+        const groups = new Map();
+        batch.forEach((item, i) => {
+          const n = findNode(item.to);
+          const key = n?.Hops?.length ? JSON.stringify(n.Hops) : `name:${item.to}`;
+          if (!groups.has(key)) groups.set(key, { target: item.to, items: [] });
+          groups.get(key).items.push({ item, diff: diffs[i] });
+        });
+        const groupHtml = [...groups.values()]
+          .map(
+            (g) => `<div class="batch-group">
+              <div><b>${esc(g.target)}</b> · ${esc(chain(g.target))}</div>
+              <p class="muted">${g.items.map((x) => esc(x.item.app)).join("、")}（共用 1 次探测）</p>
+              ${g.items.map((x) => `<details><summary>${esc(x.item.app)} 规则变更 · ${x.diff?.length || 0} 条</summary><p class="muted">${(x.diff || []).map(esc).join("<br>") || "无规则变更，仅核对条件"}</p></details>`).join("")}
+            </div>`,
+          )
+          .join("");
+        present(
+          `批量检查前预览 · ${batch.length} 个应用`,
+          `${fresh ? '<p class="muted">已刷新本机线路，保留候选和条件。旧检查结果已失效，请核对后再检查。</p>' : ""}
+          <p>本次将按底层路径去重，共启动 <b>${groups.size}</b> 次隔离内核探测，复用结果评估 <b>${batch.length}</b> 个已选应用。</p>
+          <p>隔离内核并行访问以下两个 HTTPS 地址。TUN 开启且首跳公网 IPv4 有明确的 /32 直连规则时，首跳会尝试绑定默认物理网卡，首跳可见本机网络出口。服务会收到候选出口 IP。</p>
+          <p class="muted">ip-check-origin.leeguoo.com/cdn-cgi/trace<br>ip-check.leeguoo.com/</p>
+          ${groupHtml}
+          <button id="confirmBatchRun" class="primary">允许批量 Check (${batch.length})</button>`,
+        );
+        $("confirmBatchRun").onclick = () => runBatch(batch, plans);
+      });
+    }
+    function runBatch(batch, plans) {
+      modal.close();
+      for (const item of batch) {
+        item.report = null;
+        item.applied = false;
+      }
+      task(async (id) => {
+        await pendingInvalidation;
+        if (id !== generation) return;
+        const reports = await call("CheckBatch", plans);
+        if (id !== generation) return;
+        const until = Date.now() + 119000;
+        const pairs = [];
+        plans.forEach((p, i) => {
+          const item = all.find((x) => x.app === p.App);
+          const rep = reports[i];
+          if (!item || !rep) return;
+          item.report = rep;
+          item.until = until;
+          recordProbe(item.to, rep.Measure);
+          pairs.push([item, rep]);
+        });
+        setTimeout(() => {
+          let changed = false;
+          for (const [item, rep] of pairs) {
+            if (item.report === rep && !item.applied && rep.Receipt) {
+              rep.Receipt = "";
+              changed = true;
+            }
+          }
+          if (changed && !busy) render();
+        }, 119000);
+      });
+    }
     function diffView(diff) {
       return `<details open><summary>副本规则变更 · ${diff?.length || 0} 条</summary><p class="muted">${(diff || []).map(esc).join("<br>") || "无规则变更，仅核对条件"}</p></details>`;
     }
@@ -2377,6 +706,7 @@
         if (id !== generation) return;
         s.report = result;
         s.until = Date.now() + 119000;
+        recordProbe(s.to, result.Measure);
         setTimeout(() => {
           if (s.report === result && !s.applied) {
             result.Receipt = "";
@@ -2546,10 +876,69 @@
     const guardReasons = {mismatch:"与预期设置不符", command:"检查命令失败", controller:"无法核对内核",
       tun:"规则模式、TUN 或 DNS 劫持异常", node:"固定节点缺失或类型变化", asn:"缺少 AS399358 分流",
       domain:"域名规则缺失或目标错误", setup:"未设置节点、IP 或时区", error:"检查异常或超时"};
+    const hookSnippet = JSON.stringify(
+      {
+        hooks: {
+          UserPromptSubmit: [
+            {
+              hooks: [
+                {
+                  type: "command",
+                  command: '/usr/bin/python3 -I "$HOME/.claude/hooks/network-check.py" || exit 2',
+                  timeout: 18,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      null,
+      2,
+    );
+    let copyTimer = null;
+    async function copyText(text, label) {
+      const fb = $("copyFeedback");
+      const setFb = (msg, autoClear = false) => {
+        clearTimeout(copyTimer);
+        if (fb) fb.textContent = msg;
+        if (autoClear) {
+          copyTimer = setTimeout(() => {
+            if ($("copyFeedback")) $("copyFeedback").textContent = "";
+          }, 2500);
+        }
+      };
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          setFb(`已复制 ${label}`, true);
+          return;
+        }
+      } catch {}
+      const host = modal.open ? modal : document.body;
+      const prevFocus = document.activeElement;
+      const ta = document.createElement("textarea");
+      try {
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        host.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand("copy");
+        setFb(ok ? `已复制 ${label}` : `复制 ${label} 失败，请手动全选复制`, ok);
+      } catch {
+        setFb(`复制 ${label} 失败，请手动全选复制`, false);
+      } finally {
+        ta.remove();
+        prevFocus?.focus?.();
+      }
+    }
     function showGuard() {
       present("Claude Code · 提交预检", `
         <section id="guardPanel">
           <p class="muted">手动提交触发。通过仅代表允许继续，不代表服务端已收到请求。关闭面板即停止每 2 秒刷新。</p>
+          <div id="guardHook" class="hook-banner missing" hidden></div>
           <h3>本机记录 · 最近 50 次</h3>
           <select aria-label="选择预检记录" id="guardHistory"></select>
           <p id="guardIssue" class="bad"></p>
@@ -2559,14 +948,33 @@
           <p class="muted">最多显示 20 条匹配域名的连接，包含其他应用。短连接可能错过，复用连接无法逐条对应提交。</p>
           <details><summary>内置规则与 Hook 源码</summary>
             <p>核对专用回环代理、系统代理、时区、Git 和 npm，再检查规则模式、TUN、DNS 劫持、VLESS 节点、Claude 域名和 AS399358。三路并行查询检测站，要求固定 IP、美国、WARP 关闭，最后复核分流。IPv6 探测不保证远端出口是 IPv6。</p>
-            <p>模板的 TARGET、ADDRESS 和 ZONE 需在本机填写。查看不会安装脚本或改变当前规则。</p>
+            <p>模板需保存为 Hook 片段所指的 <code>network-check.py</code>，并填写 TARGET、ADDRESS 和 ZONE。查看不会安装脚本或改变当前规则。</p>
+            <div class="copy-bar">
+              <button type="button" id="copyScript">一键复制 preflight.py</button>
+              <button type="button" id="copyHookCfg">复制 Hook 配置片段</button>
+              <span id="copyFeedback" class="copy-feedback" role="status"></span>
+            </div>
             <textarea id="guardCode" readonly aria-label="内置预检模板"></textarea>
+            <textarea id="guardHookSnippet" readonly aria-label="Hook 配置片段" style="margin-top:8px;height:150px"></textarea>
           </details>
         </section>`);
       const panel = $("guardPanel"), select = $("guardHistory"), id = generation;
       const active = () => modal.open && panel.isConnected && generation === id && snapshot;
-      call("PreflightTemplate").then(code => { if (active()) $("guardCode").value = code; })
-        .catch(() => { if (active()) $("guardCode").value = "模板读取失败"; });
+      $("guardHookSnippet").value = hookSnippet;
+      let scriptText = "";
+      call("PreflightTemplate").then(code => {
+        if (!active()) return;
+        scriptText = code;
+        $("guardCode").value = code;
+      }).catch(() => { if (active()) $("guardCode").value = "模板读取失败"; });
+      $("copyScript").onclick = () => {
+        if (!scriptText) {
+          $("copyFeedback").textContent = "模板尚未加载完成，请稍后再试";
+          return;
+        }
+        copyText(scriptText, "preflight.py");
+      };
+      $("copyHookCfg").onclick = () => copyText(hookSnippet, "Hook 配置片段");
       let history = [];
       function display() {
         const r = history.find(x => String(x.At) === select.value) || history[0];
@@ -2585,6 +993,12 @@
         try {
           const data = await call("Preflight");
           if (!active()) return;
+          const hookEl = $("guardHook");
+          if (hookEl && data.HookStatus) {
+            hookEl.hidden = false;
+            hookEl.className = "hook-banner " + (data.HookStatus === "installed" ? "installed" : data.HookStatus === "unreadable" ? "unreadable" : "missing");
+            hookEl.textContent = data.HookDetail || "";
+          }
           history = data.History || [];
           const options = '<option value="">跟随最新</option>' + history.map(r =>
             `<option value="${r.At}">${new Date(r.At).toLocaleString()} · ${guardStatus[r.Status]} · ${r.Ms} ms</option>`).join("");
@@ -2610,6 +1024,12 @@
       }
       refreshGuard();
     }
+    function appStatus(item) {
+      if (!item) return "pending";
+      if (passed(item)) return "ok";
+      if (item.report && !item.report.Pass && !item.applied) return "bad";
+      return "pending";
+    }
     function render() {
       stopFlow();
       mapVisible = false;
@@ -2617,10 +1037,30 @@
       mapSize.disconnect();
       $("version").disabled = busy || !versionInfo;
       const lock = busy ? "disabled" : "";
+      const summary = $("asideSummary");
+      if (snapshot && all.length) {
+        let okCount = 0, badCount = 0, waitCount = 0;
+        for (const item of all) {
+          const st = appStatus(item);
+          if (st === "ok") okCount++;
+          else if (st === "bad") badCount++;
+          else waitCount++;
+        }
+        summary.hidden = false;
+        summary.setAttribute("aria-label", `应用状态：通过 ${okCount}、未通过 ${badCount}、待查 ${waitCount}`);
+        summary.innerHTML = `<span class="sum-dots"><span title="通过"><i class="sdot ok" aria-hidden="true"></i>通过 ${okCount}</span><span title="未通过"><i class="sdot bad" aria-hidden="true"></i>未通过 ${badCount}</span><span title="待查"><i class="sdot pending" aria-hidden="true"></i>待查 ${waitCount}</span></span>`;
+      } else {
+        summary.hidden = true;
+        summary.removeAttribute("aria-label");
+        summary.innerHTML = "";
+      }
       $("apps").innerHTML = names
         .map(
-          (n, i) =>
-            `<button ${lock} class="item ${idx === i ? "active" : ""}" onclick="selectApp(${i})"><span class="icon i${i < 3 ? 1 : 2}">${["✳", ">_", "◫", "Λ", "Λ", "▷", "⑂", "✦", "◎"][i]}</span><span><b>${n}</b><small>${esc(all[i]?.to || targets[i])}</small></span>${all[i]?.included ? "✓" : ""}</button>`,
+          (n, i) => {
+            const st = snapshot ? appStatus(all[i]) : "";
+            const stLabel = st === "ok" ? "已通过" : st === "bad" ? "未通过" : "待检查";
+            return `<button ${lock} class="item ${idx === i ? "active" : ""}" onclick="selectApp(${i})"><span class="icon i${i < 3 ? 1 : 2}">${["✳", ">_", "◫", "Λ", "Λ", "▷", "⑂", "✦", "◎"][i]}</span><span class="app-meta"><b>${n}</b><small>${esc(all[i]?.to || targets[i])}</small></span><span class="app-right">${st ? `<i class="sdot ${st}" title="${stLabel}"></i>` : ""}<span class="inc-mark">${all[i]?.included ? "✓" : ""}</span></span></button>`;
+          },
         )
         .join("");
       $("tools").innerHTML = snapshot
@@ -2632,15 +1072,16 @@
       if (!snapshot) {
         $("view").inert = false;
         $("view").innerHTML =
-          `<div class="gate"><span class="pill">RouteCheck　 /　 本机授权</span><h1>从本机导入线路</h1><p>允许本次会话只读访问本机的生成配置和 Mihomo 接口，用于解析节点、中转、分流和 DNS。点击「已有连接」或打开「预检与连接」才读取活动连接。后者还会读取本机脱敏预检记录，关闭面板停止刷新。不会修改系统代理、订阅或正在使用的线路。</p><p>选择候选线路只生成草稿。单独确认 Check 后，才会在隔离内核使用所选节点的连接参数。不会向 Claude、Codex 或 AGY 发送业务请求。</p><p>个人配置保存在本机，退出应用或手动撤销后停止读取。</p><button ${lock} class="primary" onclick="authorize()">${busy ? "读取中…" : "允许本次只读导入"}</button> <button onclick="revoke()">暂不允许</button></div>`;
+          `<div class="article-scroll"><div class="gate"><span class="pill">RouteCheck　 /　 本机授权</span><h1>从本机导入线路</h1><p>允许本次会话只读访问本机的生成配置和 Mihomo 接口，用于解析节点、中转、分流和 DNS。点击「已有连接」或打开「预检与连接」才读取活动连接。后者还会读取本机脱敏预检记录，并只读检查 ~/.claude/settings.json 的 Hook 配置，关闭面板停止刷新。不会修改系统代理、订阅或正在使用的线路。</p><p>选择候选线路只生成草稿。单独确认 Check 后，才会在隔离内核使用所选节点的连接参数。不会向 Claude、Codex 或 AGY 发送业务请求。</p><p>个人配置保存在本机，退出应用或手动撤销后停止读取。</p><button ${lock} class="primary" onclick="authorize()">${busy ? "读取中…" : "允许本次只读导入"}</button> <button onclick="revoke()">暂不允许</button></div></div>`;
         return;
       }
       const s = state(),
         r = s.report,
         m = r?.Measure,
         node = findNode(s.to),
-        selected = all.filter((x) => x.included);
-      const valid = node && !node.Problem && s.rows.length > 0 && snapshot.Mode === "rule";
+        selected = all.filter((x) => x.included),
+        checkable = selected.filter(isValidDraft);
+      const valid = isValidDraft(s);
       const issue = $("message").textContent;
       const note = issue || (busy
         ? "正在处理，请稍候…"
@@ -2658,17 +1099,17 @@
                   ? m.Failure || "条件未全部满足"
                   : node?.Problem || (!node ? "请绑定可用节点" : "仅 Check · 未更改运行线路"));
       $("view").innerHTML =
-        `<div class="row"><h1>${s.app} 线路配置</h1>${idx === 0 ? '<button onclick="showGuard()">预检与连接</button>' : ''}<span class="pill">${s.applied ? "本机副本" : "草稿"}</span><span class="grow"></span><label class="batch" title="将此场景与其他选中场景一起保存到个人副本，全部通过检查后才能保存"><input type="checkbox" onchange="state().included=this.checked;render()" ${s.included ? "checked" : ""}> 纳入本次保存</label></div>
- <div class="hero">${mapView(s)}<div class="route"><div><small>当前生效 · 本机</small><div class="node">${esc(s.live || "未确认")}</div><small>${esc(chain(s.live))}</small></div><div class="arrow">→</div>
+        `<div class="scene-sticky-header"><h1>${s.app} 线路配置</h1>${idx === 0 ? '<button onclick="showGuard()">预检与连接</button>' : ''}<span class="pill">${s.applied ? "本机副本" : "草稿"}</span><span class="grow"></span><label class="batch" title="将此场景与其他选中场景一起保存到个人副本，全部通过检查后才能保存"><input type="checkbox" onchange="state().included=this.checked;render()" ${s.included ? "checked" : ""}> 纳入本次保存</label></div>
+ <div class="article-scroll"><div class="hero">${mapView(s)}<div class="route"><div><small>当前生效 · 本机</small><div class="node">${esc(s.live || "未确认")}</div><small>${esc(chain(s.live))}</small></div><div class="arrow">→</div>
  <div class="picker"><label for="route"><small>候选线路 · ${snapshot.Nodes?.length || 0} 项</small></label>
  <div class="routeField"><input type="search" id="route" aria-controls="matches" aria-expanded="false" autocomplete="off" placeholder="搜索节点、地区或国家代码" oninput="searchRoutes()" onfocus="searchRoutes()" onclick="if($('matches').hidden)searchRoutes()" onkeydown="searchKey(event)">
  <div id="matches" hidden></div></div><div class="selection">${esc(s.to)} · ${esc(chain(s.to))}</div></div></div>
  <div class="timing"><b>◷　候选线路 · Check</b><span>首个 TLS 连接 <strong>${m?.Connect ? m.Connect + " ms" : "—"}</strong></span><span>总耗时 ${checkTiming(m)}</span><span>超时上限 <strong>5000 ms</strong></span></div></div>
  <div class="row checkhead"><h2>通过条件</h2><button class="pill report" aria-expanded="false" onclick="detail()" ${r ? "" : "disabled"}><span class="reportCount">${r?.Items.filter((f) => f.Pass).length || 0} / ${s.rows.length + 1}</span><span class="reportSep" aria-hidden="true">·</span><span id="toggleText">全部展开</span></button><span class="grow"></span><button class="link restoreBtn" onclick="restore()">恢复默认</button><button class="addBtn" onclick="edit(-1)" ${s.rows.length >= 32 ? "disabled" : ""}>${ICONS.plus}<span>添加条件</span></button></div>
  <div class="box">${row(s, -1)}${s.rows.map((_, j) => row(s, j)).join("")}</div>
- <div class="actions"><b role="status" class="grow ${issue || (r && !r.Pass) ? "bad" : "mark"}">${esc(note)}</b><button class="link" onclick="resetDraft()">取消修改</button>
- <button onclick="check()" ${valid ? "" : "disabled"}>预览并检查</button><button class="primary" onclick="review()" ${selected.length && selected.every(passed) ? "" : "disabled"}>应用到副本 (${selected.length})</button></div>
- <details><summary>按应用和域名查询当前分流</summary><p class="muted">本地预测仅覆盖已识别的域名和进程规则。点击“已有连接”只读查询本机内核的同域名连接，不向该域名发送请求。</p><div class="row"><input id="lookup" value="${targets[idx]}"><button onclick="lookup()">本地匹配</button><button onclick="lookup(true)">已有连接</button></div><p id="prediction"></p></details>`;
+ <details><summary>按应用和域名查询当前分流</summary><p class="muted">本地预测仅覆盖已识别的域名和进程规则。点击“已有连接”只读查询本机内核的同域名连接，不向该域名发送请求。</p><div class="row"><input id="lookup" value="${targets[idx]}"><button onclick="lookup()">本地匹配</button><button onclick="lookup(true)">已有连接</button></div><p id="prediction"></p></details></div>
+ <div class="sticky-actions"><b role="status" class="grow ${issue || (r && !r.Pass) ? "bad" : "mark"}">${esc(note)}</b><button class="link" onclick="resetDraft()">取消修改</button>
+ <button onclick="checkBatch()" ${checkable.length ? "" : "disabled"}>检查已选 (${checkable.length})</button><button onclick="check()" ${valid ? "" : "disabled"}>预览并检查</button><button class="primary" onclick="review()" ${selected.length && selected.every(passed) ? "" : "disabled"}>应用到副本 (${selected.length})</button></div>`;
       $("view").inert = busy;
       const map = document.querySelector(".routeMap:not([hidden])");
       if (map) {
@@ -2805,5 +1246,3 @@
     loadTheme();
     render();
     loadVersion();
-  </script>
-</html>

@@ -538,3 +538,244 @@ func TestRefreshForPreviewRequiresAuthorization(t *testing.T) {
 		t.Fatal("refresh must not grant read access")
 	}
 }
+
+func TestCheckBatch(t *testing.T) {
+	origProbe, origLoad := probeFn, loadSourceFn
+	t.Cleanup(func() {
+		probeFn, loadSourceFn = origProbe, origLoad
+	})
+
+	const batchSample = `
+proxies:
+ - {name: relay, type: trojan, server: 198.51.100.1, port: 443, password: fake}
+ - {name: us-exit, type: trojan, server: 198.51.100.2, port: 443, password: fake, dialer-proxy: relay}
+ - {name: jp-exit, type: trojan, server: 203.0.113.2, port: 443, password: fake, dialer-proxy: relay}
+rules:
+ - DOMAIN-KEYWORD,anthropic,us-exit
+ - PROCESS-NAME,codex,us-exit
+ - DOMAIN-SUFFIX,github.com,us-exit
+ - MATCH,DIRECT
+`
+	s, err := parseSource([]byte(batchSample), map[string]string{
+		"别名组-A":   "us-exit",
+		"别名组-B":   "us-exit",
+		"同首跳不同出口": "jp-exit",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Mode = "rule"
+
+	loadSourceFn = func(context.Context) (*source, error) { return s, nil }
+	var probes int
+	probeFn = func(_ context.Context, _ *source, node Node) Measure {
+		probes++
+		if len(node.Hops) > 1 && node.Hops[1] == "jp-exit" {
+			return Measure{Country: "JP", IP: "203.0.113.2", Total: 120}
+		}
+		return Measure{Country: "US", IP: "198.51.100.2", Total: 150}
+	}
+
+	v := &Service{dir: t.TempDir(), source: s, approvals: map[string]approval{}}
+	v.ctx, v.cancel = context.WithCancel(t.Context())
+
+	// 1. Two alias groups with identical Hops -> 1 probe
+	probes = 0
+	reports, err := v.CheckBatch([]Plan{
+		{"Claude", "别名组-A", []Condition{{"出口地区", "US"}}},
+		{"Codex CLI", "别名组-B", []Condition{{"出口地区", "US"}}},
+	})
+	if err != nil || len(reports) != 2 || !reports[0].Pass || !reports[1].Pass || probes != 1 {
+		t.Fatalf("alias dedup failed: probes=%d err=%v reports=%+v", probes, err, reports)
+	}
+	if reports[0].Receipt == "" || reports[1].Receipt == "" || reports[0].Receipt == reports[1].Receipt {
+		t.Fatal("expected distinct receipts for passing batch items")
+	}
+
+	// 2. Same first hop, different exit Hops -> 2 probes
+	probes = 0
+	reports, err = v.CheckBatch([]Plan{
+		{"Claude", "别名组-A", []Condition{{"出口地区", "US"}}},
+		{"Codex CLI", "同首跳不同出口", []Condition{{"出口地区", "JP"}}},
+	})
+	if err != nil || len(reports) != 2 || !reports[0].Pass || !reports[1].Pass || probes != 2 {
+		t.Fatalf("distinct hops failed: probes=%d err=%v", probes, err)
+	}
+
+	// 3. Shared probe, different conditions -> one pass, one fail
+	probes = 0
+	reports, err = v.CheckBatch([]Plan{
+		{"Claude", "别名组-A", []Condition{{"出口地区", "US"}}},
+		{"Codex CLI", "别名组-B", []Condition{{"出口地区", "JP"}}},
+	})
+	if err != nil || probes != 1 || !reports[0].Pass || reports[1].Pass {
+		t.Fatalf("partial pass failed: probes=%d err=%v reports=%+v", probes, err, reports)
+	}
+	if reports[0].Receipt == "" || reports[1].Receipt != "" {
+		t.Fatal("receipts mismatch on partial pass")
+	}
+
+	// 4. Invalid last plan -> 0 probes
+	probes = 0
+	if _, err := v.CheckBatch([]Plan{
+		{"Claude", "别名组-A", []Condition{{"出口地区", "US"}}},
+		{"Codex CLI", "不存在节点", []Condition{{"出口地区", "US"}}},
+	}); err == nil || probes != 0 {
+		t.Fatalf("invalid plan should not probe: probes=%d err=%v", probes, err)
+	}
+
+	// 5. Concurrent Invalidate / new Check / Revoke during blocked probe
+	// First seed an unrelated approval for GitHub
+	ghPlan := Plan{"GitHub", "别名组-A", []Condition{{"出口地区", "US"}}}
+	ghRep, err := v.Check(ghPlan)
+	if err != nil || !ghRep.Pass {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	probeFn = func(_ context.Context, _ *source, _ Node) Measure {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+		}
+		<-release
+		return Measure{Country: "US", IP: "198.51.100.2", Total: 100}
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, e := v.CheckBatch([]Plan{{"Claude", "别名组-A", []Condition{{"出口地区", "US"}}}})
+		errCh <- e
+	}()
+	<-entered
+	v.Invalidate("Claude")
+	close(release)
+	if e := <-errCh; e != stale {
+		t.Fatalf("expected stale after Invalidate, got %v", e)
+	}
+	// GitHub approval must still be intact
+	v.mu.Lock()
+	_, hasGH := v.approvals["GitHub"]
+	v.mu.Unlock()
+	if !hasGH {
+		t.Fatal("unrelated GitHub approval was cleared")
+	}
+
+	// Old receipt rejected by Apply after Revoke
+	v.Revoke()
+	if _, err := v.Apply([]Request{{Plan: ghPlan, Receipt: ghRep.Receipt}}); err != stale {
+		t.Fatalf("expected stale on Apply after Revoke, got %v", err)
+	}
+
+	// 6. Re-authorize: blocked probe -> Revoke() -> stale; blocked sameSource -> cancel -> stale;
+	// blocked old Check superseded by newer Check on same app -> oldReceipt rejected by Apply, newReceipt succeeds.
+	v = &Service{dir: t.TempDir(), source: s, approvals: map[string]approval{}, baseline: []Plan{}}
+	v.ctx, v.cancel = context.WithCancel(t.Context())
+	claudePlan := Plan{"Claude", "别名组-A", []Condition{{"出口地区", "US"}}}
+	oldRep, err := v.Check(claudePlan)
+	if err != nil || !oldRep.Pass || oldRep.Receipt == "" {
+		t.Fatalf("old Check failed: %v %+v", err, oldRep)
+	}
+	oldReceipt := oldRep.Receipt
+
+	entered1 := make(chan struct{})
+	release1 := make(chan struct{})
+	probeFn = func(_ context.Context, _ *source, _ Node) Measure {
+		close(entered1)
+		<-release1
+		return Measure{Country: "US", IP: "198.51.100.2", Total: 100}
+	}
+	errCh1 := make(chan error, 1)
+	go func() {
+		_, e := v.CheckBatch([]Plan{claudePlan})
+		errCh1 <- e
+	}()
+	<-entered1
+	// New Check on same app completes first
+	probeFn = func(_ context.Context, _ *source, _ Node) Measure {
+		return Measure{Country: "US", IP: "198.51.100.2", Total: 100}
+	}
+	newRep, err := v.Check(claudePlan)
+	if err != nil || !newRep.Pass || newRep.Receipt == "" || newRep.Receipt == oldReceipt {
+		t.Fatalf("new Check failed: %v %+v", err, newRep)
+	}
+	close(release1)
+	if e := <-errCh1; e != stale {
+		t.Fatalf("superseded batch expected stale, got %v", e)
+	}
+	// Old receipt must be rejected by Apply
+	if _, err := v.Apply([]Request{{Plan: claudePlan, Receipt: oldReceipt}}); err != stale {
+		t.Fatalf("old receipt Apply expected stale, got %v", err)
+	}
+	// New receipt must still be valid and accepted by Apply
+	if _, err := v.Apply([]Request{{Plan: claudePlan, Receipt: newRep.Receipt}}); err != nil {
+		t.Fatalf("new receipt Apply failed: %v", err)
+	}
+
+	// Blocked probe + Revoke() -> stale
+	entered2 := make(chan struct{})
+	release2 := make(chan struct{})
+	probeFn = func(_ context.Context, _ *source, _ Node) Measure {
+		close(entered2)
+		<-release2
+		return Measure{Country: "US", IP: "198.51.100.2", Total: 100}
+	}
+	errCh2 := make(chan error, 1)
+	go func() {
+		_, e := v.CheckBatch([]Plan{claudePlan})
+		errCh2 <- e
+	}()
+	<-entered2
+	v.Revoke()
+	close(release2)
+	if e := <-errCh2; e != stale {
+		t.Fatalf("revoked batch expected stale, got %v", e)
+	}
+
+	// Blocked sameSource + cancel -> stale (not "cannot connect")
+	v.source = s
+	v.approvals = map[string]approval{}
+	v.ctx, v.cancel = context.WithCancel(t.Context())
+	enteredSrc := make(chan struct{})
+	releaseSrc := make(chan struct{})
+	loadSourceFn = func(ctx context.Context) (*source, error) {
+		close(enteredSrc)
+		<-releaseSrc
+		return nil, context.Canceled
+	}
+	errCh3 := make(chan error, 1)
+	go func() {
+		_, e := v.CheckBatch([]Plan{claudePlan})
+		errCh3 <- e
+	}()
+	<-enteredSrc
+	v.Revoke()
+	close(releaseSrc)
+	if e := <-errCh3; e != stale {
+		t.Fatalf("cancelled sameSource expected stale, got %v", e)
+	}
+}
+
+func TestRenderPage(t *testing.T) {
+	if strings.Contains(strings.ToLower(pageStyle), "</style>") {
+		t.Fatal("ui/style.css must not contain </style>")
+	}
+	if strings.Contains(strings.ToLower(pageScript), "</script>") {
+		t.Fatal("ui/app.js must not contain </script>")
+	}
+	if strings.TrimSpace(pageStyle) == "" || strings.TrimSpace(pageScript) == "" {
+		t.Fatal("style or script is empty")
+	}
+	out := renderPage("TEST_ICON_B64")
+	if !strings.Contains(out, "Content-Security-Policy") || !strings.Contains(out, "default-src 'none'") {
+		t.Fatal("missing CSP in rendered page")
+	}
+	if strings.Contains(out, "/*STYLE*/") || strings.Contains(out, "/*SCRIPT*/") || strings.Contains(out, "ICON_DATA") {
+		t.Fatal("unreplaced placeholder in rendered page")
+	}
+	if !strings.Contains(out, "TEST_ICON_B64") {
+		t.Fatal("icon placeholder not replaced")
+	}
+}
