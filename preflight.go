@@ -23,13 +23,53 @@ type submission struct {
 	Probe         string
 	Status        string
 	Steps         map[string][2]string
+	Timings       map[string]int64
 }
 
 type guardView struct {
 	History                       []submission
+	Summary                       preflightSummary
 	Connections                   []string
 	HistoryIssue, ConnectionIssue string
 	HookStatus, HookDetail        string
+}
+
+type preflightSummary struct {
+	FirstHour, Total, Blocked, Warnings, Live, Cache, Shared, TotalMs int64
+}
+
+func (v *guardView) readSummary(dir string) {
+	raw, err := readRegularFile(filepath.Join(dir, ".hours-v1"), 8192)
+	if os.IsNotExist(err) {
+		return
+	}
+	var rows map[int64][]int64
+	if err != nil || json.Unmarshal(raw, &rows) != nil || len(rows) > 24 {
+		v.HistoryIssue = "小时统计不可用"
+		return
+	}
+	now := time.Now().Unix() / 3600
+	var s preflightSummary
+	for hour, row := range rows {
+		if hour > now || hour <= now-24 {
+			continue
+		}
+		if len(row) != 7 || slices.Min(row) < 0 || slices.Max(row) > 1e12 || row[1]+row[2] > row[0] || row[3]+row[4]+row[5] > row[0] {
+			v.HistoryIssue = "小时统计格式异常"
+			return
+		}
+		if s.FirstHour == 0 || hour < s.FirstHour {
+			s.FirstHour = hour
+		}
+		s.Total += row[0]
+		s.Blocked += row[1]
+		s.Warnings += row[2]
+		s.Live += row[3]
+		s.Cache += row[4]
+		s.Shared += row[5]
+		s.TotalMs += row[6]
+	}
+	v.Summary = s
 }
 
 var submissionName = regexp.MustCompile(`^[0-9]{19}-[0-9]+\.json$`)
@@ -43,6 +83,7 @@ func (v *guardView) readHistory(dir string) {
 		v.HistoryIssue = "记录目录不可用或权限过宽"
 		return
 	}
+	v.readSummary(dir)
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		v.HistoryIssue = "无法读取本机记录"
@@ -74,6 +115,11 @@ func (r submission) valid() bool {
 		return false
 	}
 	stages := []string{"local", "system", "zone", "git", "npm", "routes", "-4", "-6", "guard", "recheck", "decision"}
+	for k, ms := range r.Timings {
+		if (k != "wait" && !slices.Contains(stages, k)) || ms < 0 || ms > r.Ms {
+			return false
+		}
+	}
 	blocked := false
 	for stage, pair := range r.Steps {
 		if stage == "-6" && pair == [2]string{"warning", "no_route"} && r.Probe == "live" {

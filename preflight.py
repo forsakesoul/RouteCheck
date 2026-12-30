@@ -35,6 +35,54 @@ lock = threading.Lock()
 worker = threading.local()
 
 
+def summarize():
+    # Count a terminal decision once, even if both probe workers fail.
+    try:
+        with lock:
+            if "timings" not in state or state["status"] not in ("passed", "blocked"):
+                return
+            hour = int(time.time() // 3600)
+            kind = state.get("probe", "other")
+            allowed = state["status"] == "passed"
+            warning = allowed and state["steps"].get("-6", [None])[0] == "warning"
+            values = [1, int(not allowed), int(warning), int(kind == "live"),
+                      int(kind == "cache"), int(kind == "shared"), state["ms"]]
+        # Keep summary I/O separate from the exit-probe lock. Never stall a submission.
+        fd = os.open(LOG / ".hours-lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                return
+            for attempt in range(6):
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(.002)
+            else:
+                return
+            path = LOG / ".hours-v1"
+            data = {}
+            if path.exists():
+                if not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size > 8192:
+                    return
+                data = json.loads(path.read_bytes())
+            data = {k: row for k, row in data.items() if hour - 23 <= int(k) <= hour}
+            prev = data.get(str(hour), [0] * len(values))
+            data[str(hour)] = [a + b for a, b in zip(prev, values)]
+            with tempfile.NamedTemporaryFile(dir=LOG, delete=False) as f:
+                try:
+                    f.write(json.dumps(data).encode())
+                    f.close()
+                    os.replace(f.name, path)
+                finally:
+                    Path(f.name).unlink(missing_ok=True)
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+
+
 def record(stage, status, reason=""):
     # Observability is optional. A failed write must never change the decision.
     try:
@@ -43,6 +91,8 @@ def record(stage, status, reason=""):
                 return
             state["ms"] = int((time.monotonic() - started) * 1000)
             state["steps"][stage] = [status, reason]
+            if status != "running" and getattr(worker, "timed_stage", None) == stage:
+                state["timings"][stage] = int((time.monotonic() - worker.since) * 1000)
             if stage == "decision" or status == "blocked":
                 state["status"] = status
             with tempfile.NamedTemporaryFile(dir=LOG, delete=False) as f:
@@ -69,13 +119,14 @@ def begin():
         for path in sorted(LOG.glob("*.json"), reverse=True)[49:]:
             if re.fullmatch(r"[0-9]{19}-[0-9]+\.json", path.name):
                 path.unlink(missing_ok=True)
-        state.update(version=1, at=stamp // 1000000, steps={}, status="running")
+        state.update(version=1, at=stamp // 1000000, steps={}, timings={}, status="running")
     except Exception:
         pass
 
 
 def step(stage, fn, *args):
-    worker.stage = stage
+    worker.stage = worker.timed_stage = stage
+    worker.since = time.monotonic()
     record(stage, "running")
     try:
         result = fn(*args)
@@ -203,9 +254,12 @@ def git():
 
 
 def npm():
-    for key in ("proxy", "https-proxy"):
-        if run("/usr/local/bin/node", "/usr/local/bin/npm", "--workspaces=false", "config", "get", key) not in ("null", "undefined"):
-            block("npm 存在代理配置")
+    raw = run("/usr/local/bin/node", "/usr/local/bin/npm", "--workspaces=false",
+              "config", "get", "proxy", "https-proxy")
+    rows = raw.splitlines()
+    if len(rows) != 2 or not all(any(row in (key + "=null", key + "=undefined") for row in rows)
+                                 for key in ("proxy", "https-proxy")):
+        block("npm 存在代理配置或无法核对两项代理设置")
 
 
 def trace(family):
@@ -337,9 +391,12 @@ def ipv6_routes():
         return None
 
 
+def snapshot():
+    return routes(), ipv6_routes()
+
+
 def exits(cache, waited):
-    identity = step("routes", routes)
-    paths = ipv6_routes()
+    identity, paths = step("routes", snapshot)
     # Recheck degraded submissions live, even when the previous IPv4 probe passed.
     key = hashlib.sha256(json.dumps([identity, paths]).encode()).hexdigest() if paths and identity else None
     age = cache_age(cache, key)
@@ -364,7 +421,7 @@ def exits(cache, waited):
         for family in ("-4", "-6"):
             record(family, "passed")
     step("guard", check_proxy_absent)
-    if step("recheck", routes) != identity or paths != ipv6_routes():
+    if step("recheck", snapshot) != (identity, paths):
         block("探测期间网络或分流已变化，请重试", "tun")
     if age is not None and cache_age(cache, key) is None:
         block("出口检测结果已过期，请重试", "error")
@@ -374,9 +431,19 @@ def exits(cache, waited):
 
 def main():
     begin()
+    try:
+        check_submission()
+    finally:
+        summarize()
+
+
+def check_submission():
     for check in (local, system, zone, git, npm):
         step(check.__name__, check)
+    queued = time.monotonic()
     with exit_cache() as (cache, waited):
+        if state:
+            state["timings"]["wait"] = int((time.monotonic() - queued) * 1000)
         try:
             exits(cache, waited)
         except BaseException:

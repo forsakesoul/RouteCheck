@@ -980,9 +980,11 @@
           <p class="muted">交互提交和部分自动调用都会触发预检。每次核对本地规则，仅复用 30 秒内通过的出口探测。面板每 2 秒读取本机记录，不触发探测。</p>
           <div id="guardHook" class="hook-banner missing" hidden></div>
           ${firewallPanel(true)}
+          <p id="guardSummary" class="muted" hidden></p>
           <h3>本机记录 · 最近 50 次</h3>
           <select aria-label="选择预检记录" id="guardHistory"></select>
           <p id="guardIssue" class="bad"></p>
+          <p id="guardTiming" class="muted" hidden></p>
           <div id="guardSteps"></div><p class="bad" id="guardReason"></p>
           <h3>当前连接 <small class="muted" id="guardTime"></small></h3>
           <div id="guardLive"></div>
@@ -1020,6 +1022,18 @@
       function display() {
         const r = history.find(x => String(x.At) === select.value) || history[0];
         const errors = [];
+        const t = r?.Timings;
+        const detail = $("guardTiming");
+        detail.hidden = !t || !Object.keys(t).length;
+        if (!detail.hidden) {
+          const parts = [
+            ["本地", ["local", "system", "zone", "git", "npm"]],
+            ["等待锁", ["wait"]], ["分流与复核", ["routes", "guard", "recheck"]]
+          ].filter(([,keys]) => keys.some(k => t[k] != null))
+           .map(([label,keys]) => label + " " + keys.reduce((sum,k) => sum + (t[k] || 0), 0) + " ms");
+          if (r.Probe === "live") parts.push("双栈并行 " + Math.max(t["-4"] || 0, t["-6"] || 0) + " ms");
+          detail.textContent = parts.join(" · ");
+        }
         const warning = r?.Steps?.["-6"]?.[0] === "warning";
         $("guardSteps").innerHTML = r ? guardStages.map(([key,title]) => {
           const [status,reason] = r.Steps[key] || [];
@@ -1030,7 +1044,8 @@
           }
           const probe = (key === "-4" || key === "-6") && status === "passed" && probeLabel(r);
           const label = probe || (status === "running" && r.Status === "unknown" ? "未完成" : guardStatus[status]);
-          return `<div>${title}<b class="${status === "passed" ? "mark" : status === "blocked" ? "bad" : status === "warning" ? "route-warning" : "muted"}">${label || "未执行"}</b></div>`;
+          const elapsed = t?.[key] != null ? " · " + t[key] + " ms" : "";
+          return `<div>${title}<b class="${status === "passed" ? "mark" : status === "blocked" ? "bad" : status === "warning" ? "route-warning" : "muted"}">${label || "未执行"}${elapsed}</b></div>`;
         }).join("") : "";
         $("guardReason").className = !errors.length && warning ? "route-warning" : "bad";
         $("guardReason").textContent = warning && r.Status === "passed"
@@ -1050,6 +1065,14 @@
             hookEl.textContent = data.HookDetail || "";
           }
           history = data.History || [];
+          const summary = data.Summary;
+          $("guardSummary").hidden = !summary?.Total;
+          if (summary?.Total) {
+            const start = new Date(summary.FirstHour * 3600000).toLocaleString();
+            $("guardSummary").textContent = `小时汇总 · 自 ${start} 起有记录（最多 24 个小时段）
+共 ${summary.Total} 次 · 拦截 ${summary.Blocked} · 警告放行 ${summary.Warnings} · 平均 ${Math.round(summary.TotalMs / summary.Total)} ms
+实时 ${summary.Live} · 缓存 ${summary.Cache} · 并发复用 ${summary.Shared}`;
+          }
           const options = history.map((r, index) => {
             const text = [new Date(r.At).toLocaleString(), r.Status === "passed" && r.Steps["-6"]?.[0] === "warning" ? "通过（IPv6 警告）" : guardStatus[r.Status], probeLabel(r), r.Ms + " ms"].filter(Boolean).join(" · ");
             return index === 0 ? `<option value="">最新 · ${text}</option>` : `<option value="${r.At}">${text}</option>`;

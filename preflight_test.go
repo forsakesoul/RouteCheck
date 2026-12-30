@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPreflightPrivacyAndDecisions(t *testing.T) {
@@ -356,6 +357,9 @@ batch('new',1,0,9)
 	for _, r := range v.History {
 		counts[r.Probe]++
 	}
+	if v.Summary.Total != int64(len(v.History)) || v.Summary.Blocked != 8 || v.Summary.Shared != int64(counts["shared"]) || v.Summary.Live != 9 {
+		t.Fatal("concurrent hourly stats", v.Summary, counts)
+	}
 	if v.HistoryIssue != "" || counts["shared"] == 0 || counts["cache"] == 0 || counts["live"] != 9 {
 		t.Fatal(v.HistoryIssue, counts)
 	}
@@ -428,5 +432,62 @@ assert m["state"]["probe"]=="live"
 	view.readHistory(filepath.Join(dir, "log"))
 	if view.HistoryIssue != "" || len(view.History) != 12 || view.History[1].Steps["-6"] != [2]string{"warning", "no_route"} || view.History[1].Status != "passed" {
 		t.Fatal(view.HistoryIssue, view.History)
+	}
+}
+
+func TestPreflightNpmBatch(t *testing.T) {
+	cmd := exec.Command("/usr/bin/python3", "-I", "-c", `
+import runpy
+m=runpy.run_path("preflight.py")["npm"].__globals__
+for raw,ok in [("proxy=null\nhttps-proxy=null",True),("proxy=other\nhttps-proxy=null",False),
+               ("proxy=null\nhttps-proxy=other",False),("proxy=null",False),
+               ("proxy=null\nproxy=null",False),("proxy=null\nhttps-proxy=null\nother",False)]:
+    calls=[]
+    def run(*args):
+        calls.append(args)
+        return raw
+    m["run"]=run
+    try:
+        m["npm"]()
+    except SystemExit as e:
+        assert not ok and e.code==2
+    else:
+        assert ok
+    assert len(calls)==1 and calls[0][-2:]==("proxy","https-proxy")
+`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+}
+
+func TestPreflightTimingAndSummaryWindow(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Unix() / 3600
+	rows := map[int64][]int64{
+		now - 24: {19, 0, 0, 0, 19, 0, 1900},
+		now - 22: {2, 1, 0, 1, 0, 0, 420},
+		now:      {3, 0, 1, 1, 1, 1, 810},
+	}
+	raw, _ := json.Marshal(rows)
+	if err := os.WriteFile(filepath.Join(dir, ".hours-v1"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var view guardView
+	view.readSummary(dir)
+	if view.Summary != (preflightSummary{now - 22, 5, 1, 1, 2, 1, 1, 1230}) {
+		t.Fatal(view)
+	}
+	r := submission{Version: 1, At: 1, Ms: 42, Status: "running", Steps: map[string][2]string{"npm": {"passed", ""}}, Timings: map[string]int64{"npm": 13, "wait": 2}}
+	if !r.valid() {
+		t.Fatal("valid timing rejected")
+	}
+	r.Timings["wait"] = 43
+	if r.valid() {
+		t.Fatal("accepted wait exceeding elapsed time")
+	}
+	delete(r.Timings, "wait")
+	r.Timings["private"] = 1
+	if r.valid() {
+		t.Fatal("unexpected timing label accepted")
 	}
 }

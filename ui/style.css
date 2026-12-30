@@ -2029,3 +2029,7 @@
     #updates .settingsCard:has(#installProgress:not([hidden])) .settingsRow { margin-top: 10px; }
 
 #guardPanel .route-warning { color: #ffd36b; background: #eab30820; border-radius: 4px; }
+
+#guardSummary { white-space: pre-line; line-height: 1.7; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; }
+#guardSteps b { text-align: right; }
+@media (max-width: 720px) { #guardSteps { grid-template-columns: 1fr; } }
