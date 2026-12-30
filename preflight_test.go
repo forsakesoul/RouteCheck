@@ -313,7 +313,7 @@ def trace(family):
     time.sleep(.2)
     if sys.argv[2]=='fail' and family=='-6':
         m['block']('failure')
-m.update(routes=routes,trace=trace)
+m.update(routes=routes,trace=trace,ipv6_routes=lambda: ("utun",))
 if sys.argv[2]=='proxy':
     os.environ['HTTPS_PROXY']='http://127.0.0.1:18763'
 m['main']()
@@ -358,5 +358,75 @@ batch('new',1,0,9)
 	}
 	if v.HistoryIssue != "" || counts["shared"] == 0 || counts["cache"] == 0 || counts["live"] != 9 {
 		t.Fatal(v.HistoryIssue, counts)
+	}
+}
+
+func TestIPv6Fallback(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command("/usr/bin/python3", "-I", "-c", `
+import runpy,sys,subprocess
+from unittest.mock import patch
+m=runpy.run_path("preflight.py")["main"].__globals__
+m["LOG"]=m["Path"](sys.argv[1])/"log"
+m["ADDRESS"]="test"
+m["routes"]=lambda:"fixed"
+m["check_proxy_absent"]=lambda:None
+m["get"]=lambda _:{"tun":{"inet6-address":["fd::1"]}}
+table="""Internet6:
+Destination Gateway Flags Netif
+default fe80::%utun0 UGcIg utun0
+::1 ::1 UHL lo0
+fe80::%en0/64 link#3 UCI en0
+"""
+assert m["public_routes"](table)==()
+for route in ("2000::/3","2607:6bc0::/32","default"):
+    assert m["public_routes"](table+route+" link#3 UG en0\n")
+def check(code,expected,v4=0,restore=False,routed=False,wrong=False,unknown=False):
+    count=0
+    def fake(args,**kw):
+        nonlocal count
+        if args[0]=="/usr/sbin/netstat":
+            count+=1
+            extra="2000::/3 link#1 UG utun1" if routed or restore and count>=3 else ""
+            return subprocess.CompletedProcess(args,0,table+extra,"")
+        if args[0]=="/sbin/route":
+            return subprocess.CompletedProcess(args,0,"","error" if unknown else "route: writing to routing socket: not in table")
+        assert args[0]=="/usr/bin/curl"
+        return subprocess.CompletedProcess(args,code if "-6" in args else v4,
+             "ip="+("other" if wrong and "-6" in args else "test")+"\nloc=US\nwarp=off","")
+    m["state"].clear()
+    with patch("subprocess.run",side_effect=fake):
+        m["begin"]()
+        for k in ("local","system","zone","git","npm"):
+            m["record"](k,"passed")
+        with m["exit_cache"]() as (cache,waited):
+            try:
+                m["exits"](cache,waited)
+            except SystemExit as e:
+                assert e.code==2 and expected=="blocked"
+                return
+            assert expected!="blocked"
+            m["record"]("decision","passed")
+            assert m["state"]["steps"]["-6"][0]==expected
+            if expected=="warning":
+                assert not (m["LOG"]/".exit-v1").read_bytes()
+for c in (6,22,28,35,60):
+    check(c,"blocked")
+check(7,"blocked",v4=28)
+check(7,"blocked",restore=True)
+check(7,"blocked",routed=True)
+check(7,"blocked",unknown=True)
+check(0,"blocked",wrong=True)
+check(7,"warning")
+check(0,"passed",routed=True)
+assert m["state"]["probe"]=="live"
+`, dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	var view guardView
+	view.readHistory(filepath.Join(dir, "log"))
+	if view.HistoryIssue != "" || len(view.History) != 12 || view.History[1].Steps["-6"] != [2]string{"warning", "no_route"} || view.History[1].Status != "passed" {
+		t.Fatal(view.HistoryIssue, view.History)
 	}
 }

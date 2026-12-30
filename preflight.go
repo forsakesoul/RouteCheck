@@ -76,6 +76,9 @@ func (r submission) valid() bool {
 	stages := []string{"local", "system", "zone", "git", "npm", "routes", "-4", "-6", "guard", "recheck", "decision"}
 	blocked := false
 	for stage, pair := range r.Steps {
+		if stage == "-6" && pair == [2]string{"warning", "no_route"} && r.Probe == "live" {
+			continue
+		}
 		if !slices.Contains(stages, stage) || !slices.Contains([]string{"passed", "blocked", "running"}, pair[0]) ||
 			!slices.Contains([]string{"", "mismatch", "command", "controller", "tun", "node", "asn", "domain", "setup", "error"}, pair[1]) {
 			return false

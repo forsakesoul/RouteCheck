@@ -4,6 +4,7 @@ import contextlib
 import fcntl
 import hashlib
 import http.client
+import ipaddress
 import stat
 import json
 import os
@@ -80,6 +81,9 @@ def step(stage, fn, *args):
         result = fn(*args)
     except Exception:
         block("检查无法完成", "error")
+    if stage == "-6" and result == "no_route":
+        record(stage, "warning", "no_route")
+        return result
     record(stage, "passed")
     return result
 
@@ -95,6 +99,18 @@ def run(*args, missing_ok=False):
                             text=True, timeout=7)
     if missing_ok and result.returncode == 1 and not result.stdout and not result.stderr:
         return ""
+    if result.returncode and args[0] == "/usr/bin/curl":
+        family = "IPv6" if "-6" in args else "IPv4"
+        if result.returncode == 7 and family == "IPv6":
+            # A refused connection alone does not prove the TUN lacks IPv6.
+            if ipv6_routes() == ():
+                return None
+            tun = get("/configs").get("tun", {})
+            if not tun.get("inet6-address"):
+                block("IPv6 连接失败，Clash TUN 未加载 IPv6 地址，请检查 IPv6 路由", "tun")
+        detail = {6: "无法解析检测域名", 7: "无法连接检测站", 22: "检测站返回 HTTP 错误",
+                  28: "检测超时", 35: "TLS 握手失败", 60: "证书验证失败"}.get(result.returncode, "检测失败")
+        block(f"{family} {detail}（curl {result.returncode}）", "command")
     if result.returncode:
         block(Path(args[0]).name + " 检查失败", "command")
     return result.stdout.strip()
@@ -195,6 +211,8 @@ def npm():
 def trace(family):
     raw = run("/usr/bin/curl", "-q", family, "--noproxy", "*", "-fsS", "--max-time", "5",
               "--max-filesize", "8192", TRACE)
+    if family == "-6" and raw is None:
+        return "no_route"
     fields = dict(line.split("=", 1) for line in raw.splitlines() if "=" in line)
     if any(fields.get(k) != v for k, v in {"ip": ADDRESS, "loc": "US", "warp": "off"}.items()):
         block(family + " 出口 IP、地区或 WARP 不匹配")
@@ -276,8 +294,54 @@ def cache_age(cache, key):
     return None
 
 
+def public_routes(table):
+    # Scoped utun defaults cannot route an ordinary unbound socket on macOS.
+    rows = table.split("Internet6:", 1)[1].strip().splitlines()
+    if rows[0].split()[:4] != ["Destination", "Gateway", "Flags", "Netif"]:
+        return None
+    public = ipaddress.IPv6Network("2000::/3")
+    found = []
+    loopback = False
+    for line in rows[1:]:
+        dest, gateway, flags, device = line.split()[:4]
+        loopback |= dest == "::1" and device == "lo0"
+        if dest == "default":
+            if "I" in flags and device.startswith("utun"):
+                continue
+        else:
+            prefix = re.sub(r"%[^/]+", "", dest)
+            if not ipaddress.IPv6Network(prefix, strict=False).overlaps(public):
+                continue
+        found.append((dest, gateway, flags, device))
+    return tuple(sorted(found)) if loopback else None
+
+
+def ipv6_routes():
+    # Empty means verified absent. Unknown must never authorize fallback or reuse.
+    try:
+        opts = dict(stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                    timeout=1, env={"LC_ALL": "C"})
+        table = subprocess.run(["/usr/sbin/netstat", "-rn", "-f", "inet6"], **opts)
+        if table.returncode or table.stderr:
+            return None
+        paths = public_routes(table.stdout)
+        if paths == ():
+            for addr in ("2607:6bc0::10", "2606:4700:3034::6815:91"):
+                lookup = subprocess.run(["/sbin/route", "-n", "get", "-inet6", addr], **opts)
+                # Darwin route(8) can exit zero on a failed routing socket lookup.
+                if (lookup.returncode not in (0, 1) or lookup.stdout or
+                        lookup.stderr.strip() != "route: writing to routing socket: not in table"):
+                    return None
+        return paths
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
 def exits(cache, waited):
-    key = step("routes", routes)
+    identity = step("routes", routes)
+    paths = ipv6_routes()
+    # Recheck degraded submissions live, even when the previous IPv4 probe passed.
+    key = hashlib.sha256(json.dumps([identity, paths]).encode()).hexdigest() if paths and identity else None
     age = cache_age(cache, key)
     if age is None:
         if cache is not None:
@@ -290,15 +354,17 @@ def exits(cache, waited):
         state.update(probe="live")
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             jobs = [pool.submit(step, family, trace, family) for family in ("-4", "-6")]
-            for job in jobs:
-                job.result()
+            jobs[0].result()
+            if jobs[1].result() == "no_route" and paths != ():
+                worker.stage = "-6"
+                block("无法确认 IPv6 持续无路由", "tun")
         stamp = (time.time_ns(), time.clock_gettime_ns(time.CLOCK_MONOTONIC))
     else:
         state.update(probe="shared" if waited else "cache", ageMs=age)
         for family in ("-4", "-6"):
             record(family, "passed")
     step("guard", check_proxy_absent)
-    if step("recheck", routes) != key:
+    if step("recheck", routes) != identity or paths != ipv6_routes():
         block("探测期间网络或分流已变化，请重试", "tun")
     if age is not None and cache_age(cache, key) is None:
         block("出口检测结果已过期，请重试", "error")

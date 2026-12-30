@@ -2027,3 +2027,5 @@
     #downloadBar::-webkit-progress-value { background: var(--blue); border-radius: 6px; }
     #updates #transferDetail.stalled { color: #f5b856; }
     #updates .settingsCard:has(#installProgress:not([hidden])) .settingsRow { margin-top: 10px; }
+
+#guardPanel .route-warning { color: #ffd36b; background: #eab30820; border-radius: 4px; }

@@ -883,7 +883,7 @@
       if (r.Probe === "cache") return "复用 " + (r.AgeMs / 1000).toFixed(1) + " 秒前结果";
       return "";
     }
-    const guardStatus = {passed:"通过", blocked:"拦截", running:"检查中", unknown:"结果未知"};
+    const guardStatus = {warning:"无路由", passed:"通过", blocked:"拦截", running:"检查中", unknown:"结果未知"};
     const guardReasons = {mismatch:"与预期设置不符", command:"检查命令失败", controller:"无法核对内核",
       tun:"规则模式、TUN 或 DNS 劫持异常", node:"固定节点缺失或类型变化", asn:"缺少 AS399358 分流",
       domain:"域名规则缺失或目标错误", setup:"未设置节点、IP 或时区", error:"检查异常或超时"};
@@ -988,7 +988,7 @@
           <div id="guardLive"></div>
           <p class="muted">最多显示 20 条匹配域名的连接，包含其他应用。短连接可能错过，复用连接无法逐条对应提交。</p>
           <details><summary>内置规则与 Hook 源码</summary>
-            <p>纯 TUN 模板要求无显式代理，核对 API 入口、系统代理、时区、Git 和 npm，再检查规则模式、TUN、DNS 劫持、VLESS 节点、Claude 域名和 AS399358。IPv4 和 IPv6 并行查询检测站，要求固定 IP、美国、WARP 关闭，最后复核分流。新版 Hook 合并并发探测，网络、节点或规则变化后需重新探测。IPv6 探测不保证远端出口是 IPv6。</p>
+            <p>纯 TUN 模板要求无显式代理，核对 API 入口、系统代理、时区、Git 和 npm，再检查规则模式、TUN、DNS 劫持、VLESS 节点、Claude 域名和 AS399358。IPv4 和 IPv6 并行查询检测站，要求固定 IP、美国、WARP 关闭，最后复核分流。新版 Hook 合并并发探测，网络、节点或规则变化后需重新探测。若 IPv6 连接失败且系统多次确认无公网 IPv6 路由，IPv4 通过后可带警告放行，本次不缓存。超时、解析失败或出口不符仍拦截。</p>
             <p>模板需保存为 Hook 片段所指的 <code>network-check.py</code>，并填写 TARGET、ADDRESS 和 ZONE。查看不会安装脚本或改变当前规则。</p>
             <div class="copy-bar">
               <button type="button" id="copyScript">一键复制 preflight.py</button>
@@ -1020,14 +1020,22 @@
       function display() {
         const r = history.find(x => String(x.At) === select.value) || history[0];
         const errors = [];
+        const warning = r?.Steps?.["-6"]?.[0] === "warning";
         $("guardSteps").innerHTML = r ? guardStages.map(([key,title]) => {
           const [status,reason] = r.Steps[key] || [];
-          if (status === "blocked") errors.push(title + " · " + guardReasons[reason]);
+          if (status === "blocked") {
+            const detail = key === "-6" && reason === "tun"
+              ? "Clash TUN 未加载 IPv6 地址，请检查 IPv6 路由" : guardReasons[reason];
+            errors.push(title + " · " + detail);
+          }
           const probe = (key === "-4" || key === "-6") && status === "passed" && probeLabel(r);
           const label = probe || (status === "running" && r.Status === "unknown" ? "未完成" : guardStatus[status]);
-          return `<div>${title}<b class="${status === "passed" ? "mark" : status === "blocked" ? "bad" : "muted"}">${label || "未执行"}</b></div>`;
+          return `<div>${title}<b class="${status === "passed" ? "mark" : status === "blocked" ? "bad" : status === "warning" ? "route-warning" : "muted"}">${label || "未执行"}</b></div>`;
         }).join("") : "";
-        $("guardReason").textContent = errors.join(" / ") || (r?.Status === "unknown" ? "未收到最终结果，可能超时或被中断" : "");
+        $("guardReason").className = !errors.length && warning ? "route-warning" : "bad";
+        $("guardReason").textContent = warning && r.Status === "passed"
+          ? "警告 · 无公网 IPv6 路由，本次按 IPv4 放行。下一次提交会重新探测。"
+          : errors.join(" / ") || (r?.Status === "unknown" ? "未收到最终结果，可能超时或被中断" : "");
       }
       select.onchange = display;
       async function refreshGuard() {
@@ -1043,7 +1051,7 @@
           }
           history = data.History || [];
           const options = history.map((r, index) => {
-            const text = [new Date(r.At).toLocaleString(), guardStatus[r.Status], probeLabel(r), r.Ms + " ms"].filter(Boolean).join(" · ");
+            const text = [new Date(r.At).toLocaleString(), r.Status === "passed" && r.Steps["-6"]?.[0] === "warning" ? "通过（IPv6 警告）" : guardStatus[r.Status], probeLabel(r), r.Ms + " ms"].filter(Boolean).join(" · ");
             return index === 0 ? `<option value="">最新 · ${text}</option>` : `<option value="${r.At}">${text}</option>`;
           }).join("") || '<option value="">暂无记录，请确认已启用 Hook 并提交过提示</option>';
           if (select.dataset.options !== options) {
