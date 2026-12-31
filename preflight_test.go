@@ -333,20 +333,24 @@ batch('same',1,0,1)
 assert cache.read_bytes()==original
 batch('proxy',1,2,1)
 batch('new',1,0,2)
-key,wall,mono=json.loads(cache.read_text())
-cache.write_text(json.dumps([key,wall-31000000000,mono-31000000000]))
+doc=json.loads(cache.read_text())
+key,wall,mono=doc['ok']
+def ticket(*ok): cache.write_text(json.dumps(dict(doc,ok=list(ok),fails=[])))
+ticket(key,wall-31000000000,mono-31000000000)
 batch('new',1,0,3)
-cache.write_text(json.dumps([key,time.time_ns()+30000000000,mono]))
+ticket(key,time.time_ns()+30000000000,mono)
 batch('new',1,0,4)
+# A controller failure before identity is known leaves other sessions' verdicts alone.
+kept=cache.read_bytes()
 batch('offline',1,2,4)
-assert not cache.read_bytes()
-batch('new',1,0,5)
-batch('fail',4,2,6)
-assert not cache.read_bytes()
-batch('fail',1,2,7)
-batch('change',1,2,8)
-assert not cache.read_bytes()
-batch('new',1,0,9)
+assert cache.read_bytes()==kept
+batch('new',1,0,4)
+batch('fail',4,2,5)
+assert json.loads(cache.read_text())['ok'] is None
+batch('fail',1,2,6)
+batch('change',1,2,7)
+assert json.loads(cache.read_text())['ok'] is None
+batch('new',1,0,8)
 `, dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
@@ -357,10 +361,10 @@ batch('new',1,0,9)
 	for _, r := range v.History {
 		counts[r.Probe]++
 	}
-	if v.Summary.Total != int64(len(v.History)) || v.Summary.Blocked != 8 || v.Summary.Shared != int64(counts["shared"]) || v.Summary.Live != 9 {
+	if v.Summary.Total != int64(len(v.History)) || v.Summary.Blocked != 8 || v.Summary.Shared != int64(counts["shared"]) || v.Summary.Live != 8 {
 		t.Fatal("concurrent hourly stats", v.Summary, counts)
 	}
-	if v.HistoryIssue != "" || counts["shared"] == 0 || counts["cache"] == 0 || counts["live"] != 9 {
+	if v.HistoryIssue != "" || counts["shared"] == 0 || counts["cache"] == 0 || counts["live"] != 8 {
 		t.Fatal(v.HistoryIssue, counts)
 	}
 }
@@ -368,7 +372,7 @@ batch('new',1,0,9)
 func TestIPv6Fallback(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command("/usr/bin/python3", "-I", "-c", `
-import runpy,sys,subprocess
+import json,runpy,sys,subprocess
 from unittest.mock import patch
 m=runpy.run_path("preflight.py")["main"].__globals__
 m["LOG"]=m["Path"](sys.argv[1])/"log"
@@ -403,9 +407,9 @@ def check(code,expected,v4=0,restore=False,routed=False,wrong=False,unknown=Fals
         m["begin"]()
         for k in ("local","system","zone","git","npm"):
             m["record"](k,"passed")
-        with m["exit_cache"]() as (cache,waited):
+        with m["exit_cache"]() as cache:
             try:
-                m["exits"](cache,waited)
+                m["exits"](cache)
             except SystemExit as e:
                 assert e.code==2 and expected=="blocked"
                 return
@@ -413,7 +417,8 @@ def check(code,expected,v4=0,restore=False,routed=False,wrong=False,unknown=Fals
             m["record"]("decision","passed")
             assert m["state"]["steps"]["-6"][0]==expected
             if expected=="warning":
-                assert not (m["LOG"]/".exit-v1").read_bytes()
+                raw=(m["LOG"]/".exit-v1").read_bytes()
+                assert not raw or json.loads(raw)["ok"] is None
 for c in (6,22,28,35,60):
     check(c,"blocked")
 check(7,"blocked",v4=28)
@@ -489,5 +494,44 @@ func TestPreflightTimingAndSummaryWindow(t *testing.T) {
 	r.Timings["private"] = 1
 	if r.valid() {
 		t.Fatal("unexpected timing label accepted")
+	}
+}
+
+func TestPreflightArchive(t *testing.T) {
+	dir := t.TempDir()
+	cmd := exec.Command("/usr/bin/python3", "-I", "-c", `
+import json,runpy,sqlite3,sys,time,os
+m=runpy.run_path("preflight.py")["main"].__globals__
+d=m["Path"](sys.argv[1])/"log"
+m["LOG"]=d
+d.mkdir(mode=0o700)
+now=time.time_ns()
+def add(i,age=0):
+    stamp=now+i-age*3600*10**9
+    row=dict(version=1,at=stamp//10**6,ms=i,probe="live",status="blocked",
+        steps={"-6":["blocked","command"]},timings={"wait":2},curlCodes={"-6":28},
+        private="sensitive-prompt")
+    m["archive"](str(stamp)+"-42.json",row)
+add(1,49)
+for i in range(2,65): add(i)
+add(64)
+p=d/".details-v1.sqlite"
+assert p.stat().st_mode & 0o077==0
+with sqlite3.connect(p) as db:
+    rows=db.execute("select payload from events").fetchall()
+    assert len(rows)==63 and all("sensitive" not in r[0] for r in rows)
+    assert json.loads(rows[0][0])["curlCodes"]=={"-6":28}
+    m["DETAIL_LIMIT"]=4
+    add(65)
+    assert sorted(json.loads(r[0])["ms"] for r in db.execute("select payload from events"))==[62,63,64,65]
+p.unlink()
+other=d/"other"
+other.write_text("untouched")
+p.symlink_to(other)
+add(66)
+assert other.read_text()=="untouched"
+`, dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
 	}
 }

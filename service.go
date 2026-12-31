@@ -31,6 +31,9 @@ type Service struct {
 	approvals map[string]approval
 	undo      []Plan
 	baseline  []Plan
+
+	statsMu     sync.Mutex
+	statsRecent map[int]preflightStats
 }
 type approval struct {
 	plan  Plan

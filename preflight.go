@@ -22,6 +22,8 @@ type submission struct {
 	At, Ms, AgeMs int64
 	Probe         string
 	Status        string
+	Cause, Note   string `json:",omitempty"`
+	Overlap       bool   `json:",omitempty"`
 	Steps         map[string][2]string
 	Timings       map[string]int64
 }
@@ -72,6 +74,14 @@ func (v *guardView) readSummary(dir string) {
 	v.Summary = s
 }
 
+// Fixed vocabularies written by preflight.py. Older records omit them.
+var (
+	preflightCauses = []string{"dns", "connect", "tls", "cert", "http", "timeout", "curl", "format", "ip", "region", "warp",
+		"no_route_unverified", "identity_changed", "expired", "budget", "lock_timeout", "round_failed",
+		"interrupted", "cache_corrupt", "cache_io", "cache_unsafe", "error"}
+	preflightNotes = []string{"near_expiry", "expired_retry", "no_identity", "cache_unavailable"}
+)
+
 var submissionName = regexp.MustCompile(`^[0-9]{19}-[0-9]+\.json$`)
 
 func (v *guardView) readHistory(dir string) {
@@ -109,6 +119,9 @@ func (v *guardView) readHistory(dir string) {
 
 func (r submission) valid() bool {
 	if !slices.Contains([]string{"", "live", "cache", "shared"}, r.Probe) || r.AgeMs < 0 || r.AgeMs >= 30000 {
+		return false
+	}
+	if (r.Cause != "" && !slices.Contains(preflightCauses, r.Cause)) || (r.Note != "" && !slices.Contains(preflightNotes, r.Note)) {
 		return false
 	}
 	if r.Version != 1 || r.At <= 0 || r.Ms < 0 || len(r.Steps) == 0 || !slices.Contains([]string{"passed", "blocked", "running"}, r.Status) {

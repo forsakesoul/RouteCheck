@@ -887,6 +887,59 @@
     const guardReasons = {mismatch:"与预期设置不符", command:"检查命令失败", controller:"无法核对内核",
       tun:"规则模式、TUN 或 DNS 劫持异常", node:"固定节点缺失或类型变化", asn:"缺少 AS399358 分流",
       domain:"域名规则缺失或目标错误", setup:"未设置节点、IP 或时区", error:"检查异常或超时"};
+    // Fixed causes and cache notes written by newer hooks; older records omit them.
+    const guardCauses = {dns:"域名解析失败", connect:"无法连接检测站", tls:"TLS 握手失败", cert:"证书验证失败",
+      http:"检测站返回 HTTP 错误", timeout:"检测超时", curl:"其他请求错误", format:"响应格式异常", ip:"出口 IP 不符",
+      region:"出口地区不符", warp:"WARP 状态不符", no_route_unverified:"无法确认 IPv6 持续无路由",
+      identity_changed:"检查期间网络或分流变化", expired:"复核时结果已过期", budget:"剩余时间不足",
+      lock_timeout:"等待并发探测超时", round_failed:"同一轮探测未通过", interrupted:"并发探测进程中断",
+      cache_corrupt:"出口缓存损坏", cache_io:"出口缓存读写失败", cache_unsafe:"出口缓存文件被替换",
+      error:"检查异常", unknown:"未记录细因"};
+    const guardNotes = {near_expiry:"缓存临期，已主动重测", expired_retry:"复核时缓存过期，已重测一次",
+      no_identity:"缺少可复用的网络身份，本次未共享", cache_unavailable:"出口缓存不可用，本次未共享"};
+    const statKinds = {all:"全部", live:"实时双栈", cache:"缓存命中", shared:"并发复用", unknown:"方式未知"};
+    const statStages = {wait:"等待锁", local:"代理与 API 入口", system:"系统代理", zone:"时区", git:"Git", npm:"npm",
+      routes:"分流快照", "-4":"IPv4 探测", "-6":"IPv6 探测", slow:"双栈较慢一路", guard:"代理复核", recheck:"复核分流", decision:"结论"};
+    function statsHTML(d) {
+      const time = ms => new Date(ms).toLocaleString();
+      if (d.State !== "ok") return `<p class="${d.State === "empty" ? "muted" : "bad"}">${d.State === "empty"
+        ? "尚无归档记录。启用新版 Hook 并提交后再刷新。" : "归档不可读、损坏或权限过宽，本次未统计。"}</p>`;
+      const gaps = [
+        d.Oldest > d.From ? `归档最早记录为 ${time(d.Oldest)}，未覆盖完整时间范围` : "",
+        d.Truncated ? "归档已达条数上限，较早记录可能已淘汰" : "",
+        d.Bad ? `跳过 ${d.Bad} 条损坏记录` : ""
+      ].filter(Boolean);
+      // A window whose records are all damaged or evicted is not the same as an empty one.
+      if (!d.Total) return `<p class="${d.Bad || d.Truncated ? "bad" : "muted"}">${time(d.From)} 之后没有${d.Bad ? "可解析" : "已完成"}的归档记录。${gaps.join("；")}</p>`;
+      const kinds = d.Kinds || [], count = kind => kinds.find(k => k.Kind === kind)?.Count || 0;
+      const share = d.Wait.TotalMs ? (100 * d.Wait.WaitMs / d.Wait.TotalMs).toFixed(1) + "%" : "未知";
+      const tiles = [["提交", d.Total], ["拦截", d.Blocked], ["警告放行", d.Warnings], ["缓存命中", count("cache")],
+        ["并发复用", count("shared")], ["锁等待占比", share]]
+        .map(([label, value]) => `<div><small>${label}</small><b>${value}</b></div>`).join("");
+      const spread = m => m.N ? `<td>${m.P50}</td><td>${m.P95}</td><td>${m.P99}</td>` : '<td colspan="3" class="muted">无样本</td>';
+      const table = kinds.map(k => `<tr><th scope="row">${statKinds[k.Kind]}</th><td>${k.Count}</td>${spread(k.Ms)}</tr>`).join("");
+      const stages = (d.Stages || []).filter(x => x.Ms.N && x.Stage !== "-4" && x.Stage !== "-6");
+      const max = Math.max(1, ...stages.map(x => x.Ms.P95));
+      const bars = stages.map(x => {
+        const tip = `${statStages[x.Stage]}：P50 ${x.Ms.P50} ms，P95 ${x.Ms.P95} ms，P99 ${x.Ms.P99} ms，${x.Ms.N} 个样本`;
+        return `<div class="statBar" title="${tip}" tabindex="0" aria-label="${tip}"><span>${statStages[x.Stage]}</span><i><em style="width:${(100 * x.Ms.P95 / max).toFixed(1)}%"></em></i><b>${x.Ms.P95} ms</b></div>`;
+      }).join("");
+      const causes = (d.Causes || []).map(x => `<li>${guardCauses[x.Cause]} · ${x.Count} 次</li>`).join("");
+      const failures = (d.Failures || []).map(x => `<li>${statStages[x.Stage]} · ${guardReasons[x.Reason] || "原因未知"}${x.Curl ? " · curl " + x.Curl : ""} · ${x.Count} 次</li>`).join("");
+      const notes = (d.Notes || []).map(x => `<li>${guardNotes[x.Note]} · ${x.Count} 次</li>`).join("");
+      const limits = gaps.concat([
+        d.Unknown.Ms || d.Unknown.Probe || d.Unknown.Wait
+          ? `缺字段按未知计：总耗时 ${d.Unknown.Ms}、探测方式 ${d.Unknown.Probe}、等待计时 ${d.Unknown.Wait} 条` : ""
+      ].filter(Boolean));
+      return `<div class="statTiles">${tiles}</div>
+        <p class="muted">样本 ${time(d.First)} 至 ${time(d.Last)}${limits.length ? "。" + limits.join("；") : ""}</p>
+        <table class="statTable"><caption>总耗时（毫秒，最近秩分位数）</caption><thead><tr><th scope="col">方式</th><th scope="col">次数</th><th scope="col">P50</th><th scope="col">P95</th><th scope="col">P99</th></tr></thead><tbody>${table}</tbody></table>
+        <h4>各阶段 P95 耗时</h4><div class="statBars">${bars || '<p class="muted">无阶段计时</p>'}</div>
+        <p class="muted">锁等待占比只计含等待计时的样本。双栈并行，只取较慢一路。各阶段可能重叠，不能相加。</p>
+        <h4>拦截原因 · 按提交（${d.Blocked} 次）</h4><ul>${causes || "<li>无</li>"}</ul>
+        <h4>拦截阶段 · 一次提交可有多个</h4><ul>${failures || "<li>无</li>"}</ul>
+        ${notes ? "<h4>缓存处理</h4><ul>" + notes + "</ul>" : ""}`;
+    }
     const hookSnippet = JSON.stringify(
       {
         hooks: {
@@ -986,6 +1039,14 @@
           <p id="guardIssue" class="bad"></p>
           <p id="guardTiming" class="muted" hidden></p>
           <div id="guardSteps"></div><p class="bad" id="guardReason"></p>
+          <h3>归档统计</h3>
+          <div class="statControls" role="group" aria-label="统计范围">
+            <button type="button" data-hours="24" aria-pressed="true">24 小时</button>
+            <button type="button" data-hours="48" aria-pressed="false">48 小时</button>
+            <button type="button" id="guardStatsRefresh">刷新统计</button>
+            <small id="guardStatsStatus" role="status"></small>
+          </div>
+          <div id="guardStats"></div>
           <h3>当前连接 <small class="muted" id="guardTime"></small></h3>
           <div id="guardLive"></div>
           <p class="muted">最多显示 20 条匹配域名的连接，包含其他应用。短连接可能错过，复用连接无法逐条对应提交。</p>
@@ -1030,8 +1091,15 @@
             ["本地", ["local", "system", "zone", "git", "npm"]],
             ["等待锁", ["wait"]], ["分流与复核", ["routes", "guard", "recheck"]]
           ].filter(([,keys]) => keys.some(k => t[k] != null))
-           .map(([label,keys]) => label + " " + keys.reduce((sum,k) => sum + (t[k] || 0), 0) + " ms");
+           .map(([label,keys]) => {
+             const sum = list => list.reduce((total,k) => total + (t[k] || 0), 0);
+             // Newer hooks run npm beside the other host checks.
+             const ms = label === "本地" && r.Overlap
+               ? sum(["local"]) + Math.max(sum(["system", "zone", "git"]), sum(["npm"])) : sum(keys);
+             return label + " " + ms + " ms";
+           });
           if (r.Probe === "live") parts.push("双栈并行 " + Math.max(t["-4"] || 0, t["-6"] || 0) + " ms");
+          if (guardNotes[r.Note]) parts.push(guardNotes[r.Note]);
           detail.textContent = parts.join(" · ");
         }
         const warning = r?.Steps?.["-6"]?.[0] === "warning";
@@ -1050,9 +1118,33 @@
         $("guardReason").className = !errors.length && warning ? "route-warning" : "bad";
         $("guardReason").textContent = warning && r.Status === "passed"
           ? "警告 · 无公网 IPv6 路由，本次按 IPv4 放行。下一次提交会重新探测。"
-          : errors.join(" / ") || (r?.Status === "unknown" ? "未收到最终结果，可能超时或被中断" : "");
+          : errors.concat(errors.length && guardCauses[r.Cause] ? ["细因：" + guardCauses[r.Cause]] : []).join(" / ") || (r?.Status === "unknown" ? "未收到最终结果，可能超时或被中断" : "");
       }
       select.onchange = display;
+      // The archive is read only on open, range change or request, never by the two-second refresh.
+      let hours = 24, statsRequest = 0;
+      async function loadStats() {
+        const request = ++statsRequest, current = () => active() && request === statsRequest;
+        $("guardStatsStatus").textContent = "统计中…";
+        try {
+          const data = await call("PreflightStats", hours);
+          if (!current()) return;
+          $("guardStats").innerHTML = statsHTML(data);
+          $("guardStatsStatus").textContent = `${hours} 小时 · 查询于 ${new Date(data.Now).toLocaleTimeString()}`;
+        } catch {
+          if (!current()) return;
+          $("guardStats").innerHTML = '<p class="bad">统计失败，不影响提交预检。可稍后刷新。</p>';
+          $("guardStatsStatus").textContent = "";
+        }
+      }
+      for (const button of panel.querySelectorAll("[data-hours]")) {
+        button.onclick = () => {
+          hours = Number(button.dataset.hours);
+          panel.querySelectorAll("[data-hours]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+          loadStats();
+        };
+      }
+      $("guardStatsRefresh").onclick = loadStats;
       async function refreshGuard() {
         if (!active()) return;
         try {
@@ -1097,6 +1189,7 @@
         if (active()) setTimeout(refreshGuard, 2000);
       }
       refreshGuard();
+      loadStats();
     }
     function appStatus(item) {
       if (!item) return "pending";
