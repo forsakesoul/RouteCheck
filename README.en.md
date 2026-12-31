@@ -11,7 +11,7 @@
 
 **See how Claude, Codex and AGY are routed on your Mac. Check the exit before switching nodes.**
 
-[Install](#install) · [Quick start](#quick-start) · [Guide in Chinese](docs/guide.md) · [52-second video](https://forsakesoul.github.io/RouteCheck/#film)
+[Install](#install) · [Quick start](#quick-start) · [Guide in Chinese](docs/guide.md) · [52-second video](https://routecheck.forsakesoul.cc/#film)
 
 </div>
 
@@ -59,7 +59,7 @@ Once all conditions pass, click **应用到副本** within two minutes and confi
 | Get started | [Installation](docs/guide.md#安装与启动) · [User guide in Chinese](docs/guide.md) |
 | Diagnose routing and timing | [Trace traffic](docs/guide.md#如何判断流量去了哪里) · [Check conditions](docs/guide.md#设置通过条件) |
 | Move a plan | [Transfer between Macs](docs/guide.md#在另一台-mac-上继续编辑) · [Example YAML](docs/example.yaml) |
-| Explore the project | [Home](https://forsakesoul.github.io/RouteCheck/) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/forsakesoul/RouteCheck/issues) |
+| Explore the project | [Home](https://routecheck.forsakesoul.cc/) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/forsakesoul/RouteCheck/issues) |
 
 [MIT license](LICENSE) · [Third-party notices](resources/THIRD-PARTY-NOTICES.txt)
 

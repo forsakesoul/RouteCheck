@@ -11,7 +11,7 @@
 
 **在 Mac 上看清 Claude、Codex 和 AGY 走哪条线路，换节点前先验证出口。**
 
-[安装](#安装) · [快速上手](#快速上手) · [使用指南](docs/guide.md) · [52 秒演示](https://forsakesoul.github.io/RouteCheck/#film)
+[安装](#安装) · [快速上手](#快速上手) · [使用指南](docs/guide.md) · [52 秒演示](https://routecheck.forsakesoul.cc/#film)
 
 </div>
 
@@ -59,7 +59,7 @@
 | 首次运行 | [安装与启动](docs/guide.md#安装与启动) · [使用指南](docs/guide.md) |
 | 排查分流和耗时 | [如何判断流量去了哪里](docs/guide.md#如何判断流量去了哪里) · [设置通过条件](docs/guide.md#设置通过条件) |
 | 迁移方案 | [跨设备迁移](docs/guide.md#在另一台-mac-上继续编辑) · [示例 YAML](docs/example.yaml) |
-| 了解项目 | [项目主页](https://forsakesoul.github.io/RouteCheck/) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/forsakesoul/RouteCheck/issues) |
+| 了解项目 | [项目主页](https://routecheck.forsakesoul.cc/) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/forsakesoul/RouteCheck/issues) |
 
 [MIT](LICENSE) · [第三方许可](resources/THIRD-PARTY-NOTICES.txt)
 
