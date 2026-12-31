@@ -236,6 +236,8 @@ go vet ./...
 4. 构建默认使用临时签名。可用 `MACOS_SIGN_IDENTITY` 指定签名身份。脚本不执行 Apple 公证。重新签名、装订公证票据或重新打包后，应重新生成受影响的签名清单和校验值。
 5. 正式发布时，将七个文件附在同一个 GitHub Release 中。标签为 `v` 加版本号。确认两个平台的清单均含完整历史后再设为 Latest。更新包的 Ed25519 签名不代替 Apple 的 Developer ID 签名和公证。
 
+发布后按[同步官网](#同步官网)更新网站。
+
 例如，第三版的更新文件应按以下结构维护。下面的文字仅展示格式。
 
 ```markdown
@@ -255,3 +257,19 @@ go vet ./...
 客户端仅从项目 GitHub Releases 查询清单，下载只允许该仓库的版本化 HTTPS 地址并限制重定向到项目发布路径及 GitHub 资源主机。安装前核对清单与归档签名、应用标识、处理器架构、包内版本和 macOS 代码签名。仅允许升级到更高版本。新旧应用在同一文件系统内原子交换，任一验证失败则停止安装。旧开发包用户请手动安装首个正式包。
 
 旧客户端按从新到旧的顺序展示已安装版本之后的所有条目。若清单没有当前版本、说明为空或顺序错误，客户端会阻止安装。核对对应标签和清单，修正发布内容后重新检查。
+
+### 同步官网
+
+官网的版本、文档和安装包都从公开仓库读取。主站源码在 `forsakesoul-site` 仓库，RouteCheck 产品站发布在 `routecheck-site` 仓库。按顺序操作，上一步核对通过再做下一步。
+
+1. 确认 RouteCheck 的 `main` 分支已包含本版文档，GitHub 的 Latest Release 是本版标签，七个附件齐全。
+2. 在 `forsakesoul-site` 的 `main` 分支手动运行 **Publish static site** 工作流，等构建、发布和下载校验全部成功。
+3. 核对 [build.json](https://forsakesoul.cc/build.json) 中 RouteCheck 的版本，以及官网的版本更新记录。
+4. 下载本版的 `SHA256SUMS.txt`，再从官网下载两个安装包：[Apple 芯片](https://forsakesoul.cc/downloads/files/RouteCheck-arm64.dmg)、[Intel](https://forsakesoul.cc/downloads/files/RouteCheck-amd64.dmg)。在下载目录运行下面的命令，两项都应为 `OK`。下载响应头应包含 `X-Site-Storage: R2`。
+
+   ```sh
+   grep -E ' RouteCheck-(arm64|amd64)\.dmg$' SHA256SUMS.txt | shasum -a 256 -c
+   ```
+
+5. 在 `forsakesoul-site` 中运行 `npm ci`、`npm run sync`、`npm run build` 和 `npm test`，再运行 `node ops/export-products.mjs <新目录>`。只用其中 `routecheck` 目录的产物替换 `routecheck-site` 的内容，保留 Git 元数据、`CNAME` 和 `.nojekyll`。
+6. 产品站发布后在线验收 [routecheck.forsakesoul.cc](https://routecheck.forsakesoul.cc/)：版本、文案、图片和视频、下载链接。

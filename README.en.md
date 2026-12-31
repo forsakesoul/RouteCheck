@@ -25,7 +25,7 @@
 | --- | --- |
 | Do the Codex CLI and desktop app take the same route? | Select each app and look up the same domain. Compare the matched rules and DNS policies, then check process names in live connections. |
 | If I relay through Seoul, where does my traffic exit? | Select a candidate and authorize a Check. Expand the first row to see the public IP and region reported by the test site. Compare the first TLS handshake time with the total duration. |
-| Why was my Claude Code prompt blocked? | Set up the [optional hook](preflight.py), then open **预检与连接** to review the steps, timing and reasons for the last 50 manual submissions. A pass only confirms that the hook allowed the submission. |
+| Why was my Claude Code prompt blocked? | Set up the [optional hook](preflight.py), then open **预检与连接** to review the steps, timing and reasons for the last 50 manual submissions, or use **归档统计** to summarize the last 24 or 48 hours. A pass only confirms that the hook allowed the submission. |
 
 Moving to another Mac? Export the apps, node names and conditions as YAML and import them manually. Subscriptions, passwords and past results stay on the original Mac. Verify the exit again because groups with identical names can select different nodes.
 
@@ -51,6 +51,41 @@ Moving to another Mac? Export the apps, node names and conditions as YAML and im
 3. Expand **基础检查** to see the exit region and IP. If only the timing check fails, compare the measured duration with your limit.
 
 Once all conditions pass, click **应用到副本** within two minutes and confirm the recheck to save a local copy.
+
+## Tailor the network check for your Claude Code
+
+Every network is different. RouteCheck lets you set check conditions that match your own network configuration.
+
+Exit detection uses the service provided by [IP Check](https://ip-check.leeguoo.com/), combined with your local network configuration, to help you confirm that the current network matches what you expect.
+
+Configure what you need:
+
+- **Proxy node**: check that the expected node or policy group is in use.
+- **Exit IP and region**: confirm that the actual exit meets your requirements.
+- **Routing**: check that specified domains take the expected route.
+- **DNS and connection timing**: troubleshoot network errors and connection problems.
+
+## Automatic check before Claude Code submissions
+
+RouteCheck also ships an optional [Claude Code hook template](preflight.py) that checks your network before each prompt you submit manually. If the check fails, it blocks that submission and tells you why.
+
+You set the node, exit IP and time zone in the template. For example, you can expect `America/Los_Angeles`, or adjust it to your own environment.
+
+The template comes from the author's personal setup and is provided for reference. By default it is designed for pure TUN, VLESS and a fixed US exit. If your network differs, adapt the check logic in the script.
+
+Check plans in the app and the Claude Code hook are independent. Install and configure the hook separately.
+
+RouteCheck only checks whether your network matches your expectations. It does not automatically change your system time zone or network configuration, and it does not represent Claude's official usage requirements.
+
+The current template also handles submissions as follows. Upgrading the app does not replace an installed hook, so update yours yourself.
+
+- **Sharing and cache**: submissions with the same network identity can share one exit probe. A result is reused only when both probes pass and the final recheck agrees. It lasts 30 seconds from probe completion, and a cache hit does not extend it. Every submission still runs the local checks and the routing recheck. If a shared probe fails, the submissions waiting on it are blocked too. A warning pass without an IPv6 route is neither cached nor shared.
+- **Refresh near expiry**: a cached result within 0.3 seconds of expiry is probed again. If it expires during the recheck, the hook probes at most once more within its time budget.
+- **Parallel npm check**: the npm proxy check runs alongside the system proxy, time zone and Git checks. All must pass before the test site is contacted.
+- **Block causes and timing**: blocked records carry a fixed cause code, and the panel shows the time spent in each stage.
+- **24/48-hour statistics**: **归档统计** summarizes submissions, blocks, cache hits, shared probes and latency percentiles from the local archive. The last 50 records are still kept.
+
+See the [guide in Chinese](docs/guide.md#claude-提交预检) for the full conditions and how the figures are counted.
 
 ## Documentation
 
