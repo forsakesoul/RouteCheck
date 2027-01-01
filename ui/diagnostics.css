@@ -1,0 +1,149 @@
+    #diagView {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+    }
+    .diag {
+      display: grid;
+      gap: 16px;
+      padding: 21px 28px;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .diagCard {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--bg-card);
+      padding: 15px 17px;
+      min-width: 0;
+    }
+    .diagCard fieldset {
+      border: 0;
+      padding: 0;
+      margin: 0;
+      min-width: 0;
+    }
+    .diagChoices {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 20px;
+      margin: 12px 0;
+    }
+    .diagChoices label,
+    .diagConsent {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .diagConsent {
+      margin: 10px 0;
+    }
+    .diag input[type="checkbox"] {
+      min-height: 0;
+    }
+    .diag .row {
+      flex-wrap: wrap;
+    }
+    .diag [aria-pressed="true"] {
+      border-color: var(--blue);
+      color: var(--blue);
+    }
+    .diagTrio {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin: 10px 0;
+    }
+    .diagTrio b,
+    .diagTrio small {
+      display: block;
+    }
+    .diagNotice {
+      color: #ffc381;
+    }
+    .diagItem {
+      border-top: 1px solid var(--line);
+    }
+    .diagItem summary {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr;
+      gap: 10px;
+      padding: 10px 4px;
+      cursor: pointer;
+      overflow-wrap: anywhere;
+    }
+    .diagItem summary:focus-visible,
+    .diagScroll:focus-visible {
+      outline: 3px solid #969bff;
+      outline-offset: -3px;
+    }
+    .diagItem small {
+      display: block;
+    }
+    .diagItem dl {
+      display: grid;
+      grid-template-columns: max-content minmax(0, 1fr);
+      gap: 4px 14px;
+      margin: 6px 4px 12px;
+      font-size: 13px;
+    }
+    .diagItem dt {
+      color: var(--muted);
+    }
+    .diagItem dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    .diagToken {
+      display: inline-block;
+      font-size: 12px;
+      margin-right: 8px;
+      color: var(--muted);
+    }
+    .diagToken.severe,
+    .diagToken.failed {
+      color: #ff958e;
+    }
+    .diagToken.warn,
+    .diagDiff {
+      color: #ffc381;
+    }
+    .diagToken.hint,
+    .diagToken.candidate {
+      color: #96c8fc;
+    }
+    .diagToken.ok {
+      color: #69e0bf;
+    }
+    .diagScroll {
+      overflow: auto;
+    }
+    .diag table {
+      width: 100%;
+      min-width: 560px;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .diag th,
+    .diag td {
+      text-align: left;
+      padding: 7px 10px 7px 0;
+      border-bottom: 1px solid var(--line);
+      overflow-wrap: anywhere;
+    }
+    .diag th {
+      font-weight: 500;
+      color: var(--muted);
+    }
+    @media (max-width: 880px) {
+      .diag {
+        padding: 15px;
+      }
+      .diagItem summary {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+    #diagNav[aria-pressed="true"] {
+      background: var(--active-bg);
+      box-shadow: inset 0 0 0 1px var(--active-border);
+      color: var(--active-text);
+    }

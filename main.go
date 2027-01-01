@@ -19,13 +19,20 @@ var pageStyle string
 //go:embed ui/app.js
 var pageScript string
 
+//go:embed ui/diagnostics.css
+var diagnosticsStyle string
+
+//go:embed ui/diagnostics.js
+var diagnosticsScript string
+
 //go:embed assets/title.png
 var icon []byte
 
 func renderPage(iconBase64 string) string {
 	return strings.NewReplacer(
-		"/*STYLE*/", pageStyle,
-		"/*SCRIPT*/", pageScript,
+		"/*STYLE*/", pageStyle+diagnosticsStyle,
+		// app.js renders as soon as it loads, so the diagnostics declarations go first.
+		"/*SCRIPT*/", diagnosticsScript+pageScript,
 		"ICON_DATA", iconBase64,
 	).Replace(pageHTML)
 }
@@ -41,7 +48,8 @@ func main() {
 	}
 	svc := &Service{dir: filepath.Join(home, "RouteCheck")}
 	updates := &Updates{dir: svc.dir, current: mygo.App.Version(), check: checkRelease}
-	mygo.Bind(svc, updates)
+	diagnostics := newDiagnostics()
+	mygo.Bind(svc, updates, diagnostics)
 	var w *mygo.Window
 	open := func() {
 		if w != nil {
@@ -69,6 +77,7 @@ func main() {
 				return
 			}
 			stopping = true
+			diagnostics.shutdown()
 			svc.shutdown()
 		})
 		tray, e := mygo.NewTray(mygo.TrayOptions{Title: "⇄ RC", ToolTip: "RouteCheck"})

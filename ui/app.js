@@ -459,6 +459,8 @@
       });
     }
     async function revoke() {
+      // One way only: diagnostics never reaches back into Service state.
+      void revokeDiagnostics();
       generation++;
       busy = false;
       snapshot = null;
@@ -571,6 +573,7 @@
     }
     function selectApp(i) {
       if (!busy) {
+        closeDiagnostics();
         idx = i;
         message();
         render();
@@ -1239,7 +1242,7 @@
       if (!snapshot) {
         $("view").inert = false;
         $("view").innerHTML =
-          `<div class="article-scroll"><div class="gate"><span class="pill">RouteCheck　 /　 本机授权</span><h1>从本机导入线路</h1><p>允许本次会话只读访问本机的生成配置和 Mihomo 接口，用于解析节点、中转、分流和 DNS。点击「已有连接」或打开「预检与连接」才读取活动连接。后者还会读取本机脱敏预检记录，并只读检查 ~/.claude/settings.json 的 Hook 配置，关闭面板停止刷新。不会修改系统代理、订阅或正在使用的线路。</p><p>选择候选线路只生成草稿。单独确认 Check 后，才会在隔离内核使用所选节点的连接参数。不会向 Claude、Codex 或 AGY 发送业务请求。</p><p>个人配置保存在本机，退出应用或手动撤销后停止读取。</p><button ${lock} class="primary" onclick="authorize()">${busy ? "读取中…" : "允许本次只读导入"}</button> <button onclick="revoke()">暂不允许</button>${firewallPanel(false)}</div></div>`;
+          `<div class="article-scroll"><div class="gate"><span class="pill">RouteCheck　 /　 本机授权</span><h1>从本机导入线路</h1><p>允许本次会话只读访问本机的生成配置和 Mihomo 接口，用于解析节点、中转、分流和 DNS。点击「已有连接」会读取活动连接。打开「预检与连接」会读取活动连接和本机脱敏预检记录，并只读检查 ~/.claude/settings.json 的 Hook 配置；关闭「预检与连接」面板后停止刷新。「多站出口对照」页另行逐轮确认，确认后读取连接元数据、内核运行状态和本机网卡地址。不会修改系统代理、订阅或正在使用的线路。</p><p>选择候选线路只生成草稿。单独确认 Check 后，才会在隔离内核使用所选节点的连接参数。不会向 Claude、Codex 或 AGY 发送业务请求。</p><p>个人配置保存在本机，退出应用或手动撤销后停止读取。</p><button ${lock} class="primary" onclick="authorize()">${busy ? "读取中…" : "允许本次只读导入"}</button> <button onclick="revoke()">暂不允许</button>${firewallPanel(false)}</div></div>`;
         return;
       }
       const s = state(),
@@ -1515,4 +1518,5 @@
     applyTheme("ocean");
     loadTheme();
     render();
+    initDiagnostics();
     loadVersion();
