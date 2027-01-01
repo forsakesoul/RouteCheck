@@ -1,11 +1,17 @@
     // 多站出口诊断。独立于 app.js 的 task()、busy、generation 和 render()，
     // 两边的定时器与重绘互不影响。打开、切页和聚焦都不调用后端。
     const diagSiteList = [["routecheck", "RouteCheck"], ["claude", "Claude"], ["chatgpt", "ChatGPT"]];
+    // Shown to the user only. The backend maps a site to its own constant target.
+    const diagSiteURL = {
+      routecheck: "https://ip-check-origin.leeguoo.com/cdn-cgi/trace",
+      claude: "https://claude.ai/cdn-cgi/trace",
+      chatgpt: "https://chatgpt.com/cdn-cgi/trace",
+    };
     const diagStatusText = { complete: "完成", partial: "部分", failed: "检测失败", unverified: "未验证", na: "不适用", unselected: "未选" };
     const diagVerdictText = { severe: "严重", warn: "警告", hint: "提示", ok: "符合", unknown: "无法判定" };
     const diagFilters = [["all", "全部"], ["abnormal", "异常"], ["unverified", "未验证"], ["failed", "检测失败"], ["hint", "提示"]];
     const diagView = {
-      consent: false, client: "claude", source: "system", line: "current", browser: "none",
+      consent: false, external: false, client: "claude", source: "system", line: "current", browser: "none",
       sites: { routecheck: true, claude: true, chatgpt: true },
       filter: "all", onlyDiff: false, state: null, error: "", starting: false,
       seq: 0, timer: null, open: new Set(), visible: false, pollFailures: 0, revoking: null,
@@ -46,7 +52,7 @@
     // stop the newer round.
     function revokeDiagnostics() {
       diagStopPolling();
-      diagView.consent = false;
+      diagClearGrants();
       diagView.starting = false;
       diagView.state = null;
       diagView.error = "";
@@ -63,6 +69,10 @@
       })();
       if (diagView.visible) renderDiagnostics();
       return diagView.revoking;
+    }
+    function diagClearGrants() {
+      diagView.consent = false;
+      diagView.external = false;
     }
     function diagStopPolling() {
       diagView.seq++;
@@ -102,10 +112,12 @@
       }, 500);
     }
     function diagRequest() {
+      const sites = diagSiteList.map(([id]) => id).filter((id) => diagView.sites[id]);
       return {
         Consent: diagView.consent, Client: diagView.client, Source: diagView.source,
         Line: diagView.line, Browser: diagView.browser,
-        Sites: diagSiteList.map(([id]) => id).filter((id) => diagView.sites[id]),
+        Sites: sites,
+        External: diagView.external, ExternalSites: diagView.external ? sites : [],
       };
     }
     async function diagStart() {
@@ -113,8 +125,8 @@
       if (!request.Consent || !request.Sites.length || diagView.starting || diagView.revoking || diagView.state?.Running) return;
       diagStopPolling();
       const seq = diagView.seq;
-      // Each round needs its own consent.
-      diagView.consent = false;
+      // Each round needs its own grants.
+      diagClearGrants();
       diagView.starting = true;
       diagView.error = "";
       renderDiagnostics();
@@ -192,9 +204,13 @@
     function diagChange(input) {
       const field = input.dataset?.field;
       if (!field) return;
-      if (field === "consent") diagView.consent = input.checked;
-      else if (field === "site") diagView.sites[input.value] = input.checked;
-      else if (field === "client" || field === "browser") diagView[field] = input.value;
+      if (field === "consent" || field === "external") diagView[field] = input.checked;
+      else {
+        // A grant covers the conditions it was given for.
+        diagClearGrants();
+        if (field === "site") diagView.sites[input.value] = input.checked;
+        else if (field === "client" || field === "browser") diagView[field] = input.value;
+      }
       renderDiagnostics();
     }
 
@@ -222,18 +238,25 @@
             <label><input type="checkbox" disabled>DNS 观测 · 首期未接入</label>
             <label><input type="checkbox" disabled>浏览器 ICE · 首期未接入</label>
           </div>
-          <p class="muted">范围：只读本机内核的 connections、configs、rules、proxies 和本机网卡地址，读取两次快照，间隔约 10 秒。不发任何外部请求，不改配置，不落盘。站点 HTTP 出口首期未接入，结果保持未验证。诊断与基础检查、Hook、断网防护、线路批准互不影响。</p>
+          <p class="muted">仅本机：只读本机内核的 connections、configs、rules、proxies 和本机网卡地址，读取两次快照，间隔约 10 秒。只做这一项时不发任何外部请求。不改配置，不落盘。</p>
           <label class="diagConsent"><input type="checkbox" data-field="consent" data-key="consent" ${diagView.consent ? "checked" : ""}>本次允许只读读取上述内容</label>
+          ${diagExternalScope(request)}
+          <label class="diagConsent"><input type="checkbox" data-field="external" data-key="external" ${diagView.external ? "checked" : ""}>本次另外允许向上述地址发送请求（含站点采样）</label>
         </fieldset>
         <div class="row">
           <button type="button" class="primary" data-act="start" data-key="start" ${running || diagView.revoking || !request.Consent || !request.Sites.length ? "disabled" : ""}>开始诊断</button>
           ${diagView.state?.Running ? '<button type="button" data-act="cancel" data-key="cancel">取消本轮</button>' : ""}
           ${diagView.state?.Running && diagView.pollFailures >= diagPollLimit ? '<button type="button" data-act="retry" data-key="retry">重试读取状态</button>' : ""}
           <button type="button" data-act="revoke" data-key="revoke" ${diagView.revoking ? "disabled" : ""}>撤销本机读取并清空</button>
-          <span role="status">${diagView.revoking ? "正在撤销…" : diagView.pollFailures >= diagPollLimit ? "状态未知，已停止自动读取" : running ? "正在读取本机快照…" : esc(diagView.state?.Message || "")}</span>
+          <span role="status">${diagView.revoking ? "正在撤销…" : diagView.pollFailures >= diagPollLimit ? "状态未知，已停止自动读取" : running ? "正在诊断…" : esc(diagView.state?.Message || "")}</span>
         </div>
         ${diagView.error ? `<p class="bad" role="alert">${esc(diagView.error)}</p>` : ""}
       </section>`;
+    }
+    function diagExternalScope(request) {
+      return `<p class="muted">含站点采样：在两次快照之间，向下列 ${request.Sites.length} 个地址各发送一次 GET 请求。</p>
+        <ul class="muted">${request.Sites.map((id) => `<li>${esc(diagSiteURL[id])}</li>`).join("")}</ul>
+        <p class="muted">发送前只读系统代理开关和本进程的代理环境变量。仅在规则模式、TUN 开启且没有任何代理时发送。对方可见当前系统路由的出口 IP（可能是真实出口）、时间和固定的 User-Agent「RouteCheck」，DNS 解析方会看到域名。不带账号身份，不发模型请求。不会操作 Claude Code，但会共用当前线路发送少量请求。请求发出后取消，无法撤回对方已收到的信息。</p>`;
     }
     const diagToken = (kind, text) => `<span class="diagToken ${kind}">${esc(text)}</span>`;
     function diagFacts(pairs) {
@@ -304,7 +327,7 @@
         : report.Partial ? `<p class="diagNotice">本轮（第 ${report.Round} 轮）是部分报告：第二次快照未完成，仅保留已取得的证据。</p>` : "";
       return `${stale}${diagDifferentContext(report) ? '<p class="diagNotice">当前选择与此报告的上下文不同，报告仍按原条件标注。</p>' : ""}
         <section class="diagCard"><h2>${esc(s.Headline)}</h2>
-          <p class="muted">第 ${report.Round} 轮 · ${report.Request.Client === "codex" ? "Codex Desktop" : "Claude Desktop"} · 系统默认 · 当前运行线路 · 浏览器${report.Request.Browser === "chrome" ? " Chrome" : report.Request.Browser === "safari" ? " Safari" : "未选"} · 站点 ${esc(names(report.Request.Sites))} · ${esc(report.StartedAt)}–${esc(report.FinishedAt)}（基线 ${esc(report.BaselineAt)}）</p>
+          <p class="muted">第 ${report.Round} 轮 · ${report.Request.Client === "codex" ? "Codex Desktop" : "Claude Desktop"} · 系统默认 · 当前运行线路 · ${report.Request.External ? "已授权站点采样" : "仅本机"} · 浏览器${report.Request.Browser === "chrome" ? " Chrome" : report.Request.Browser === "safari" ? " Safari" : "未选"} · 站点 ${esc(names(report.Request.Sites))} · ${esc(report.StartedAt)}–${esc(report.FinishedAt)}（基线 ${esc(report.BaselineAt)}）</p>
           <div class="diagTrio">
             <div><small>策略符合性</small><b>严重 ${counts.Severe} · 警告 ${counts.Warn} · 提示 ${counts.Hint} · 符合 ${counts.OK} · 无法判定 ${counts.Unknown}</b></div>
             <div><small>跨站一致性</small><b>${s.Consistency.map(esc).join("<br>")}</b></div>

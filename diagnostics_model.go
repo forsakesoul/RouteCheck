@@ -91,7 +91,8 @@ type DiagObservation struct {
 	Reason      string
 	Evidence    string
 	Attribution string
-	Address     string
+	// Raw addresses and collector fields never cross to the page.
+	Address string `json:"-"`
 	// Unavailable records that the address family has no route at all.
 	Unavailable bool
 	Family      string
@@ -103,8 +104,11 @@ type DiagObservation struct {
 	// Unwired marks a capability this build lacks. It stays unverified, but the
 	// user could not select it, so it is outside the completeness denominator.
 	Unwired bool
-	Fields  map[string]string
-	Expect  DiagExpectation
+	// Unasked marks a site the user did not grant a request to. It is outside
+	// the denominator for the same reason.
+	Unasked bool
+	Fields  map[string]string `json:"-"`
+	Expect  DiagExpectation   `json:"-"`
 }
 
 type DiagItem struct {
@@ -290,8 +294,8 @@ func (e diagEvaluator) evaluate(observations []DiagObservation, sites []string) 
 		}
 		v, basis := e.judge(o)
 		items = append(items, DiagItem{o, v, basis})
-		unwired = unwired || o.Unwired
-		if o.Unwired || o.Status == diagUnselected || o.Status == diagNA {
+		unwired = unwired || o.Unwired || o.Unasked
+		if o.Unwired || o.Unasked || o.Status == diagUnselected || o.Status == diagNA {
 			continue
 		}
 		s.Completeness.Applicable++
@@ -319,6 +323,11 @@ func (e diagEvaluator) evaluate(observations []DiagObservation, sites []string) 
 		}
 	}
 	s.Headline = headline(s.Conformance, unwired)
+	if s.Conformance.Severe+s.Conformance.Warn+s.Conformance.OK == 0 {
+		if text := unjudged(items); text != "" {
+			s.Headline = text
+		}
+	}
 	groups, compared := e.comparisonGroups(items, sites)
 	s.Consistency = consistency(groups, compared, sites)
 	return items, matrix(items, groups, sites), s
@@ -342,6 +351,29 @@ func headline(c DiagCounts, unwired bool) string {
 		return "已测项未见违规，另有项目无法判定"
 	}
 	return "证据不足"
+}
+
+// unjudged keeps results that merely lack an allowed set from reading as a lack
+// of evidence.
+func unjudged(items []DiagItem) string {
+	got, missing := false, false
+	for _, it := range items {
+		if it.Channel != "http" || it.Status == diagUnselected || it.Status == diagNA {
+			continue
+		}
+		if it.Status == diagComplete && it.Evidence == evidenceRemote && len(it.Expect.Allow) == 0 {
+			got = true
+		} else {
+			missing = true
+		}
+	}
+	switch {
+	case got && missing:
+		return "已取得部分站点结果，未设置允许集合"
+	case got:
+		return "已取得站点结果，未设置允许集合"
+	}
+	return ""
 }
 
 type diagComparison struct {

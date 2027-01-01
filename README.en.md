@@ -26,6 +26,7 @@
 | Do the Codex CLI and desktop app take the same route? | Select each app and look up the same domain. Compare the matched rules and DNS policies, then check process names in live connections. |
 | If I relay through Seoul, where does my traffic exit? | Select a candidate and authorize a Check. Expand the first row to see the public IP and region reported by the test site. Compare the first TLS handshake time with the total duration. |
 | Why was my Claude Code prompt blocked? | Set up the [optional hook](preflight.py), then open **预检与连接** to review the steps, timing and reasons for the last 50 manual submissions, or use **归档统计** to summarize the last 24 or 48 hours. A pass only confirms that the hook allowed the submission. |
+| Do the RouteCheck, Claude and ChatGPT sites see the same exit? | Open [**多站出口对照**](docs/guide.md#多站出口对照) and authorize local connection snapshots for each round. With a separate authorization, it sends one request to each selected site. Site results reflect RouteCheck's own requests only. |
 
 Moving to another Mac? Export the apps, node names and conditions as YAML and import them manually. Subscriptions, passwords and past results stay on the original Mac. Verify the exit again because groups with identical names can select different nodes.
 

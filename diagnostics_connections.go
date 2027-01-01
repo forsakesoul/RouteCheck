@@ -43,6 +43,12 @@ var diagUDPPorts = []string{"3478", "19302"}
 
 var diagRelays = []string{"com.apple.WebKit.Networking"}
 
+// ownLabel marks records this application made itself, so that a probe is never
+// read as a client's connection.
+const ownLabel = "RouteCheck（可能含本轮探测）"
+
+func ownProcess(bundle, exe string) bool { return bundle == "RouteCheck.app" || exe == "RouteCheck" }
+
 var diagClientBundles = map[string]string{"claude": "Claude.app", "codex": "Codex.app"}
 var diagBrowserBundles = map[string]string{"chrome": "Google Chrome.app", "safari": "Safari.app"}
 
@@ -275,6 +281,8 @@ func appName(c diagConn) (bundle, exe string) {
 func processLabel(c diagConn) string {
 	bundle, exe := appName(c)
 	switch {
+	case ownProcess(bundle, exe):
+		return ownLabel
 	case slices.Contains(diagRelays, exe):
 		return exe
 	case bundle == "" && exe == "":
@@ -307,6 +315,8 @@ func attribute(c diagConn, client, browser string) (attribution, why string) {
 	switch {
 	case exe == "":
 		return attributionNone, "缺少进程信息，端口或域名匹配不足以归属"
+	case ownProcess(bundle, exe):
+		return attributionNone, "本应用自身的连接，不计入客户端候选"
 	case slices.Contains(diagRelays, exe):
 		return attributionNone, "WebKit 网络进程由多个应用共享"
 	case bundle != "" && bundle == diagClientBundles[client]:

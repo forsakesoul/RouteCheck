@@ -558,7 +558,7 @@ func TestDiagRound(t *testing.T) {
 	if state.Status != "completed" || r == nil || r.Summary.Conformance.Severe != 0 || r.Summary.Conformance.OK != 0 {
 		t.Fatalf("%+v %+v", state, r)
 	}
-	if r.Summary.Completeness.Unverified != 3 || !r.Context.Comparable || r.Summary.Consistency[0] != "不足以对照" || len(r.Matrix) != 14 {
+	if r.Summary.Completeness.Unverified != 0 || r.Summary.Completeness.Applicable != 4 || !r.Context.Comparable || r.Summary.Consistency[0] != "不足以对照" || len(r.Matrix) != 14 {
 		t.Fatalf("%+v %+v", r.Summary, r.Context)
 	}
 	for _, path := range k.paths {
@@ -735,6 +735,12 @@ func TestDiagLeavesServiceAlone(t *testing.T) {
 		t.Fatalf("%+v", state)
 	}
 	k.set(func() { k.gate, k.ignore = nil, false })
+	sent := probing(newFakeKernel(), &fakeSites{})
+	if state := run(t, sent, external()); state.Status != "completed" {
+		t.Fatal(state.Status)
+	}
+	sent.Revoke()
+	sent.shutdown()
 	d.Revoke()
 	d.shutdown()
 
@@ -833,8 +839,8 @@ func TestDiagDegradedReplies(t *testing.T) {
 			t.Fatalf("%+v", it)
 		}
 	}
-	// Three sites, two snapshots and two UDP ports.
-	if r.Summary.Completeness.Applicable != 7 {
+	// Two snapshots and two UDP ports; sites without a grant are not counted.
+	if r.Summary.Completeness.Applicable != 4 {
 		t.Fatalf("%+v", r.Summary.Completeness)
 	}
 }
@@ -992,8 +998,8 @@ func TestDiagPageBehaviour(t *testing.T) {
 	q := string(quoted)
 	k.reply["connections"] = `{"connections":[{"id":` + q + `,"start":` + q + `,"rule":` + q + `,"chains":[` + q + `],"metadata":{"network":` + q +
 		`,"host":"claude.ai","process":` + q + `,"inboundName":` + q + `,"sourcePort":` + q + `,"destinationPort":` + q + `}}]}`
-	d := fakeDiagnostics(k)
-	d.Start(consent())
+	d := probing(k, &fakeSites{})
+	d.Start(external())
 	raw, err := json.Marshal(settle(t, d))
 	if err != nil {
 		t.Fatal(err)

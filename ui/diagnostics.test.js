@@ -124,19 +124,49 @@ test("each round needs consent and polls until it settles", async () => {
   p.click("start");
   await p.flush();
   assert.deepEqual(p.diagCalls(), []);
-  p.change("consent", { checked: true });
   p.change("browser", { value: "chrome" });
+  p.change("consent", { checked: true });
   p.click("start");
   await p.flush();
   const [name, request] = p.diagCalls()[0];
   assert.equal(name, "Diagnostics.Start");
-  assert.equal(JSON.stringify(request), JSON.stringify({ Consent: true, Client: "claude", Source: "system", Line: "current", Browser: "chrome", Sites: ["routecheck", "claude", "chatgpt"] }));
+  assert.equal(JSON.stringify(request), JSON.stringify({ Consent: true, Client: "claude", Source: "system", Line: "current", Browser: "chrome", Sites: ["routecheck", "claude", "chatgpt"], External: false, ExternalSites: [] }));
   assert.match(p.root.innerHTML, /data-act="cancel"/);
   await p.tick();
   await p.tick();
   assert.match(p.root.innerHTML, /检测依据/);
   assert.doesNotMatch(p.root.innerHTML, /data-field="consent"[^>]*checked/);
   assert.match(p.root.innerHTML, /不同|不足以对照/);
+});
+
+test("any condition change and every start clear both grants", async () => {
+  const p = page({ "Diagnostics.Start": () => ({ Round: 1, Running: false, Status: "completed", Report: null }) });
+  p.open();
+  const grant = () => {
+    p.change("consent", { checked: true });
+    p.change("external", { checked: true });
+  };
+  const checked = /data-field="(consent|external)"[^>]*checked/;
+  for (const [field, props] of [["client", { value: "codex" }], ["source", { value: "system" }], ["line", { value: "current" }],
+    ["browser", { value: "safari" }], ["site", { value: "claude", checked: false }]]) {
+    grant();
+    p.change(field, props);
+    assert.doesNotMatch(p.root.innerHTML, checked, field);
+  }
+  assert.doesNotMatch(p.root.innerHTML, /<li>https:\/\/claude\.ai/);
+  assert.match(p.root.innerHTML, /向下列 2 个地址各发送一次/);
+  // The site grant alone starts nothing.
+  p.change("external", { checked: true });
+  p.click("start");
+  await p.flush();
+  assert.deepEqual(p.diagCalls(), []);
+  grant();
+  p.click("start");
+  await p.flush();
+  const request = p.diagCalls()[0][1];
+  assert.equal(request.External, true);
+  assert.equal(JSON.stringify(request.ExternalSites), JSON.stringify(["routecheck", "chatgpt"]));
+  assert.doesNotMatch(p.root.innerHTML, checked);
 });
 
 test("external text is escaped and controls are native", () => {
@@ -345,5 +375,7 @@ test("renders what the backend returns", { skip: !backendState }, () => {
   assert.match(html, /链路项 01/);
   assert.match(html, /claude\.ai/);
   assert.match(html, /三站 HTTP 明细 · 14 项/);
-  assert.match(html, /未验证：首期未接入/);
+  assert.match(html, /已授权站点采样 · 浏览器/);
+  assert.match(html, /出口 1 · IPv4/);
+  assert.doesNotMatch(html, /198\.51\.100\./);
 });

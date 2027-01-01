@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,6 +39,11 @@ type Diagnostics struct {
 	wait    func(context.Context, time.Duration) error
 	now     func() time.Time
 	timeout time.Duration
+	// Without these no site request is ever sent.
+	probe    func(context.Context, string) diagProbe
+	proxy    func(context.Context) (string, error)
+	environ  func() []string
+	isPublic func(netip.Addr) bool
 }
 
 // DiagRequest carries enumerations only. Nothing in it can become a target.
@@ -47,6 +54,10 @@ type DiagRequest struct {
 	Line    string
 	Browser string
 	Sites   []string
+	// External is a second grant, separate from Consent. ExternalSites names
+	// exactly what it covers, so that a later selection cannot widen it.
+	External      bool
+	ExternalSites []string
 }
 
 type DiagContext struct {
@@ -87,7 +98,9 @@ type DiagState struct {
 }
 
 func newDiagnostics() *Diagnostics {
-	return &Diagnostics{paths: clientPaths, get: localGet, network: localNetworks, wait: sleepContext, now: time.Now, timeout: diagTimeout}
+	prober := diagProber{dial: (&net.Dialer{}).DialContext, isPublic: publicAddr, timeout: diagProbeTimeout}
+	return &Diagnostics{paths: clientPaths, get: localGet, network: localNetworks, wait: sleepContext, now: time.Now, timeout: diagTimeout,
+		probe: prober.probe, proxy: readSystemProxy, environ: os.Environ, isPublic: publicAddr}
 }
 
 func localNetworks() ([]string, error) {
@@ -127,6 +140,9 @@ func (r DiagRequest) validate() error {
 			return invalid
 		}
 	}
+	if r.External && !slices.Equal(r.ExternalSites, r.Sites) || !r.External && len(r.ExternalSites) != 0 {
+		return invalid
+	}
 	return nil
 }
 
@@ -150,7 +166,7 @@ func (d *Diagnostics) Start(req DiagRequest) (DiagState, error) {
 	if err := req.validate(); err != nil {
 		return d.State(), err
 	}
-	req.Sites = slices.Clone(req.Sites)
+	req.Sites, req.ExternalSites = slices.Clone(req.Sites), slices.Clone(req.ExternalSites)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.quitting {
@@ -248,7 +264,11 @@ func (d *Diagnostics) collect(ctx context.Context, round int, req DiagRequest) (
 	}
 	var current diagSample
 	failure := ""
-	if err = d.wait(ctx, diagWindow); err == nil {
+	sent := d.send(ctx, req, base)
+	err = d.wait(ctx, diagWindow)
+	// Every probe has closed its connection before the second snapshot.
+	sent.done.Wait()
+	if err == nil {
 		current, err = d.sample(ctx, socket)
 	}
 	if err != nil {
@@ -257,7 +277,40 @@ func (d *Diagnostics) collect(ctx context.Context, round int, req DiagRequest) (
 			failure = "第二次快照超时"
 		}
 	}
-	return buildReport(round, req, started, base, current, failure), err
+	isPublic := d.isPublic
+	if isPublic == nil {
+		isPublic = publicAddr
+	}
+	// Read after every probe and snapshot has returned.
+	return buildReport(round, req, started, d.now(), [2]diagSample{base, current}, failure, sent, diagEvaluator{isPublic}), err
+}
+
+// diagSent is the outbound part of one round.
+type diagSent struct {
+	done    sync.WaitGroup
+	refused string
+	mu      sync.Mutex
+	results map[string]diagProbe
+}
+
+// send starts one probe per granted site, only after the baseline is whole.
+func (d *Diagnostics) send(ctx context.Context, req DiagRequest, base diagSample) *diagSent {
+	out := &diagSent{results: map[string]diagProbe{}}
+	if !req.External {
+		return out
+	}
+	if out.refused = d.gate(ctx, base); out.refused != "" {
+		return out
+	}
+	for _, site := range req.ExternalSites {
+		out.done.Go(func() {
+			result := d.probe(ctx, site)
+			out.mu.Lock()
+			defer out.mu.Unlock()
+			out.results[site] = result
+		})
+	}
+	return out
 }
 
 const clockLayout = "15:04:05"
@@ -278,7 +331,33 @@ func across(base, current string, both bool) string {
 	return acrossSamples
 }
 
-func buildReport(round int, req DiagRequest, started time.Time, base, current diagSample, failure string) *DiagReport {
+// incomparable says which fingerprint blocks a comparison and why, without
+// carrying any of its value.
+func incomparable(base, current diagSample) string {
+	var out []string
+	for _, f := range []struct {
+		name string
+		of   func(diagFingerprint) string
+	}{
+		{"运行配置", func(f diagFingerprint) string { return f.Config }},
+		{"节点选择", func(f diagFingerprint) string { return f.Selection }},
+		{"网络", func(f diagFingerprint) string { return f.Network }},
+	} {
+		first, second := f.of(base.context()), f.of(current.context())
+		switch {
+		case first == unknownValue || current.read && second == unknownValue:
+			out = append(out, f.name+"缺失")
+		case first == duringSample || current.read && second == duringSample:
+			out = append(out, f.name+"采样内变化")
+		case current.read && first != second:
+			out = append(out, f.name+"跨快照变化")
+		}
+	}
+	return strings.Join(out, "、")
+}
+
+func buildReport(round int, req DiagRequest, started, finished time.Time, samples [2]diagSample, failure string, sent *diagSent, evaluator diagEvaluator) *DiagReport {
+	base, current := samples[0], samples[1]
 	before, after := base.context(), base.context()
 	if current.read {
 		after = current.context()
@@ -300,13 +379,19 @@ func buildReport(round int, req DiagRequest, started time.Time, base, current di
 	case !where.Comparable:
 		where.Note = "两次快照间运行配置、节点选择或网络变化，本轮不判断新旧"
 	}
+	if where.Comparable {
+		where.Note = "两端快照一致，不能排除中途变化后复原"
+	}
+	if why := incomparable(base, current); why != "" {
+		where.Note += "（" + why + "）"
+	}
 	a := associate(base, current, req.Sites, req.Client, req.Browser)
 	for i := range a.list {
 		a.list[i].Binding.Round = round
 	}
 	report := &DiagReport{
 		Round: round, Partial: failure != "", Request: req, StartedAt: started.Format(clockLayout),
-		BaselineAt: base.window(), FinishedAt: base.responded.Format(clockLayout),
+		BaselineAt: base.window(), FinishedAt: finished.Format(clockMillis),
 		Context: where, Connections: a.list, Others: a.others[0] + a.others[1], Truncated: a.truncated, BadRecords: a.bad,
 		Notes: []string{
 			"快照不是完整会话清单：短连接可能漏掉，复用连接可能承载多条请求，同一 UDP 套接字可能只记录首个目的地。",
@@ -315,16 +400,101 @@ func buildReport(round int, req DiagRequest, started time.Time, base, current di
 			"链路项、入口和连接以本轮代号显示。两次快照的计数可能重复包含同一连接。",
 		},
 	}
-	if current.read {
-		report.FinishedAt = current.responded.Format(clockLayout)
-	}
-	report.Items, report.Matrix, report.Summary = diagEvaluator{publicAddr}.evaluate(observations(round, req, [2]diagSample{base, current}, failure, a), req.Sites)
+	report.Items, report.Matrix, report.Summary = evaluator.evaluate(observations(round, req, samples, failure, a, sent), req.Sites)
+	report.Notes = append(report.Notes, probeNotes(sent.results)...)
+	redact(report)
 	return report
 }
 
-// observations is everything the first phase can honestly claim. It holds no
-// far-end address, so it cannot produce a severe verdict.
-func observations(round int, req DiagRequest, samples [2]diagSample, failure string, a diagAssociation) []DiagObservation {
+// probeNotes claims no more than the probes showed: an attempt is not a sent
+// request, and only a response proves a verified certificate or an address.
+func probeNotes(results map[string]diagProbe) []string {
+	if len(results) == 0 {
+		return nil
+	}
+	responded, addressed := false, false
+	for _, r := range results {
+		responded = responded || r.responded
+		addressed = addressed || r.failure == ""
+	}
+	notes := []string{"站点探测由 RouteCheck 发起，按当前系统路由尝试；不代表 Claude 等客户端走同一出口。"}
+	if responded {
+		notes = append(notes, "收到响应的站点，证书校验只表示系统信任链通过，不能排除受信任的本机中间人。HTTP 版本由探测器固定。")
+	}
+	if addressed {
+		notes = append(notes, "出口地址只显示本轮代号，原值不保存。各站只取得一个地址族，族不同时不比较。")
+	}
+	return notes
+}
+
+// redact replaces every observed address with a code of this round before the
+// report can be stored. The same address keeps the same code everywhere.
+func redact(report *DiagReport) {
+	codes := map[string]string{}
+	code := func(address string) string {
+		key := canonicalAddress(address)
+		if codes[key] == "" {
+			codes[key] = "出口 " + strconv.Itoa(len(codes)+1)
+		}
+		return codes[key]
+	}
+	for i := range report.Items {
+		it := &report.Items[i]
+		if it.Address != "" {
+			region := it.Region
+			if region == "" {
+				region = notProvided
+			}
+			it.Result.Text = code(it.Address) + " · " + it.Family + " · 地区 " + region
+		}
+		it.Address, it.Fields = "", nil
+	}
+	for _, row := range report.Matrix {
+		if row.Name != "公网 IP" {
+			continue
+		}
+		for i, cell := range row.Cells {
+			if cell.State != diagComplete {
+				continue
+			}
+			parts := strings.Split(cell.Text, " / ")
+			for j, part := range parts {
+				if _, err := netip.ParseAddr(part); err == nil {
+					parts[j] = code(part)
+				}
+			}
+			row.Cells[i].Text = strings.Join(parts, " / ")
+		}
+	}
+}
+
+// probeBinding carries real fingerprints only when both snapshots are whole,
+// stable and equal. A result taken under anything else is kept but not compared.
+func probeBinding(round int, samples [2]diagSample, failure string, result diagProbe) DiagBinding {
+	first, second := samples[0].context(), samples[1].context()
+	whole := failure == "" && samples[0].stable() && samples[1].stable() && samples[0].after == samples[1].after
+	field := func(x, y string) string {
+		switch {
+		case whole:
+			return x
+		case x == duringSample || y == duringSample:
+			return duringSample
+		case samples[1].read && known(x, y) && x != y:
+			return acrossSamples
+		}
+		return unknownValue
+	}
+	return DiagBinding{
+		Round: round, Subject: "RouteCheck", Instance: "本轮探测", Line: "当前系统路由（链路未确认）", Expected: "未设置",
+		NetworkFP: field(first.Network, second.Network), ConfigFP: field(first.Config, second.Config),
+		SelectionFP: field(first.Selection, second.Selection),
+		SampledAt:   result.started.Format(clockMillis) + "–" + result.finished.Format(clockMillis), Provider: "站点 trace 端点",
+	}
+}
+
+// observations is everything a round can honestly claim. Only a site probe
+// holds a far-end address, and no allowed set exists to judge it against.
+func observations(round int, req DiagRequest, samples [2]diagSample, failure string, a diagAssociation, sent *diagSent) []DiagObservation {
 	bind := func(subject, provider, sampled, network, config, selection string) DiagBinding {
 		return DiagBinding{
 			Round: round, Subject: subject, Instance: unknownValue, Line: "当前运行线路", Expected: "未设置",
@@ -338,11 +508,35 @@ func observations(round int, req DiagRequest, samples [2]diagSample, failure str
 	for _, site := range diagSites {
 		o := DiagObservation{
 			ID: "http-" + site, Name: diagSiteNames[site] + " · HTTP 出口", Site: site, Channel: "http", Source: req.Source,
-			Binding: unsampled, Config: none, Runtime: none, Result: unwired,
-			Status: diagUnverified, Reason: "首期未接入", Attribution: attributionNone,
+			Binding: unsampled, Config: none, Runtime: none, Result: none,
+			Status: diagUnverified, Attribution: attributionNone,
 		}
-		if !slices.Contains(req.Sites, site) {
+		result, probed := sent.results[site]
+		switch {
+		case !slices.Contains(req.Sites, site):
 			o.Status, o.Reason = diagUnselected, "未选"
+		case !req.External:
+			o.Reason, o.Unasked = "本轮未授权站点请求", true
+		case sent.refused != "":
+			o.Reason = "未发送请求：" + sent.refused
+		case !probed:
+			o.Reason = "未取得结果"
+		default:
+			o.Binding = probeBinding(round, samples, failure, result)
+			attempt := "已尝试探测，未确认是否发出 HTTP 请求"
+			if result.responded {
+				attempt = "已收到 HTTP 响应"
+			}
+			o.Runtime = DiagLayer{attempt, "站点探测", o.Binding.SampledAt}
+			if result.failure != "" {
+				o.Status, o.Reason = diagFailed, result.failure
+				break
+			}
+			o.Status, o.Reason = diagComplete, "已取得站点所见出口"
+			o.Evidence, o.Attribution = evidenceRemote, attributionConfirmed
+			o.Address, o.Family = result.address.String(), addrFamily(result.address)
+			o.Region, o.Fields = result.fields["出口地区"], result.fields
+			o.Result = DiagLayer{"已取得", "站点 trace 端点", o.Binding.SampledAt}
 		}
 		out = append(out, o)
 	}
