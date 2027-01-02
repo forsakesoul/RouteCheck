@@ -230,6 +230,8 @@ func (e diagEvaluator) judge(o DiagObservation) (verdict, basis string) {
 		default:
 			verdict, basis = verdictWarn, "递归出口地区与预期不一致，首跳未确认"
 		}
+	case "config":
+		verdict, basis = verdictUnknown, "配置推算不能判定实际路径"
 	default:
 		switch {
 		case o.Expect.Node != "" && len(o.Chain) > 0 && slices.Contains(o.Chain, o.Expect.Node):

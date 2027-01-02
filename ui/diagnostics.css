@@ -1,19 +1,121 @@
+    /* Everything here is scoped to the diagnostics page or to the shell while it
+       shows that page. Deep teal follows the V5 design; the other themes keep
+       their own palette. */
     #diagView {
+      --dg-panel: var(--bg-card);
+      --dg-line: var(--line);
+      --dg-muted: var(--muted);
+      --dg-accent: var(--blue);
+      --dg-head: var(--bg-hover);
+      --dg-tab: var(--bg-input);
+      --dg-tab-on: var(--bg-hover-btn);
       flex: 1;
       min-height: 0;
       overflow: auto;
     }
+    :root[data-theme="ocean"] #diagView {
+      --dg-panel: #111d2a;
+      --dg-line: #243343;
+      --dg-muted: #9bafc3;
+      --dg-accent: #63e5cb;
+      --dg-head: #172535;
+      --dg-tab: #0b1520;
+      --dg-tab-on: #263649;
+      background: #080f18;
+    }
+    :root[data-theme="ocean"] #shell.diagMode aside,
+    :root[data-theme="ocean"] #shell.diagMode footer {
+      background: #0e1925;
+    }
+    :root[data-theme="ocean"] #shell.diagMode #diagNav[aria-pressed="true"] {
+      background: #153531;
+      box-shadow: inset 0 0 0 1px #23514f;
+      color: #91f3d9;
+    }
+    #diagNav[aria-pressed="true"] {
+      background: var(--active-bg);
+      box-shadow: inset 0 0 0 1px var(--active-border);
+      color: var(--active-text);
+    }
+    #diagCaption {
+      margin-top: 18px;
+    }
     .diag {
       display: grid;
-      gap: 16px;
-      padding: 21px 28px;
+      gap: 14px;
+      padding: 0 30px 28px;
       grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+    }
+    .diag h2 {
+      font-size: 16px;
+    }
+    .diag p {
+      margin: 0;
+    }
+    .diag .muted,
+    .diag small {
+      color: var(--dg-muted);
+    }
+    .diagTop {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      column-gap: 16px;
+      min-height: 46px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--dg-line);
+    }
+    .diagCrumbs {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--dg-muted);
+      font-size: 13px;
+    }
+    .diagCrumbs button.link {
+      padding-left: 0;
+      color: var(--dg-muted);
+    }
+    .diagHeading,
+    .diagSources,
+    .diagStatus,
+    .diagCardHead {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+    }
+    .diagHeading h1 {
+      font-size: 25px;
+      margin-bottom: 4px;
+    }
+    .diagHeading p {
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    .diagStatus {
+      flex: 1;
+      justify-content: flex-end;
+      font-size: 13px;
+    }
+    .diagStatus [role="status"] {
+      text-align: right;
+    }
+    .diagStatus .diagError {
+      flex-basis: 100%;
+      color: #ff958e;
+      overflow-wrap: anywhere;
+      text-align: right;
+    }
+    .diagSources {
+      justify-content: space-between;
     }
     .diagCard {
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      background: var(--bg-card);
-      padding: 15px 17px;
+      border: 1px solid var(--dg-line);
+      border-radius: 15px;
+      background: var(--dg-panel);
+      padding: 16px 19px;
       min-width: 0;
     }
     .diagCard fieldset {
@@ -22,11 +124,20 @@
       margin: 0;
       min-width: 0;
     }
+    .diagScope p,
+    .diagScope ul {
+      font-size: 12px;
+    }
+    .diagScope ul {
+      margin: 4px 0;
+      padding-left: 20px;
+      overflow-wrap: anywhere;
+    }
     .diagChoices {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px 20px;
-      margin: 12px 0;
+      gap: 8px 18px;
+      margin-bottom: 10px;
     }
     .diagChoices label,
     .diagConsent {
@@ -35,33 +146,108 @@
       gap: 7px;
     }
     .diagConsent {
-      margin: 10px 0;
+      margin: 7px 0 10px;
     }
     .diag input[type="checkbox"] {
       min-height: 0;
     }
-    .diag .row {
+    .diagTabs {
+      display: flex;
       flex-wrap: wrap;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--dg-tab);
     }
-    .diag [aria-pressed="true"] {
-      border-color: var(--blue);
-      color: var(--blue);
+    .diagTabs button {
+      border: 1px solid transparent;
+      background: none;
+      color: var(--dg-muted);
+      min-height: 28px;
+      padding: 3px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
     }
-    .diagTrio {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 12px;
-      margin: 10px 0;
-    }
-    .diagTrio b,
-    .diagTrio small {
-      display: block;
+    /* Selection is a fill and an edge, never colour alone: amber is also the warning. */
+    .diagTabs button[aria-pressed="true"] {
+      background: var(--dg-tab-on);
+      border-color: var(--dg-muted);
+      color: var(--text);
     }
     .diagNotice {
       color: #ffc381;
+      font-size: 13px;
+    }
+    .diagEmpty {
+      text-align: center;
+      padding: 38px 20px;
+    }
+    .diagEmpty p {
+      margin: 8px 0 18px;
+    }
+    .diagVerdict {
+      padding: 0;
+    }
+    .diagVerdict.severe {
+      background: linear-gradient(105deg, #3a2428, var(--dg-panel) 70%);
+    }
+    .diagVerdict.warn {
+      background: linear-gradient(105deg, #34291e, var(--dg-panel) 70%);
+    }
+    .diagVerdict.ok {
+      background: linear-gradient(105deg, #143632, var(--dg-panel) 70%);
+    }
+    .diagVerdictHead {
+      padding: 14px 19px 12px;
+    }
+    .diagVerdictHead h2 {
+      font-size: 18px;
+      margin-bottom: 3px;
+    }
+    .diagVerdictHead p {
+      font-size: 12px;
+    }
+    .diagTrio {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      border-top: 1px solid var(--dg-line);
+    }
+    .diagTrio > div {
+      padding: 11px 19px 13px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .diagTrio > div + div {
+      border-left: 1px solid var(--dg-line);
+    }
+    .diagTrio small,
+    .diagTrio b {
+      display: block;
+    }
+    .diagTrio span.muted {
+      font-size: 12px;
+    }
+    .diagTable,
+    .diagMatrix {
+      padding: 0;
+      overflow: hidden;
+    }
+    .diagRowHead + .diagCardNote {
+      padding-top: 10px;
+    }
+    .diagCardHead {
+      padding: 13px 19px;
+    }
+    .diagCardHead p {
+      font-size: 12px;
+    }
+    .diagCardNote {
+      padding: 0 19px 12px;
+      font-size: 12px;
     }
     .diagItem {
-      border-top: 1px solid var(--line);
+      border-top: 1px solid var(--dg-line);
     }
     .diagItem summary {
       display: grid;
@@ -71,23 +257,61 @@
       cursor: pointer;
       overflow-wrap: anywhere;
     }
+    .diagRowHead,
+    .diagItem.diagRow summary {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1.15fr)) minmax(92px, 0.8fr) 10px;
+      gap: 12px;
+      padding: 10px 19px;
+    }
+    .diagRowHead {
+      background: var(--dg-head);
+      border-top: 1px solid var(--dg-line);
+      color: var(--dg-muted);
+      font-size: 12px;
+      padding-block: 8px;
+    }
+    .diagRow summary {
+      align-items: center;
+      font-size: 13px;
+    }
+    .diagRow summary::after {
+      content: "›";
+      color: var(--dg-muted);
+      font-size: 17px;
+    }
+    .diagRow[open] summary::after {
+      transform: rotate(90deg);
+    }
+    /* Only the row is shortened; the full text is in the expanded facts. */
+    .diagClamp {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+    }
+    .diagRow dl {
+      padding: 0 19px;
+    }
     .diagItem summary:focus-visible,
-    .diagScroll:focus-visible {
+    .diagScroll:focus-visible,
+    .diagMatrix h2:focus-visible {
       outline: 3px solid #969bff;
       outline-offset: -3px;
     }
     .diagItem small {
       display: block;
+      font-size: 11px;
     }
     .diagItem dl {
       display: grid;
       grid-template-columns: max-content minmax(0, 1fr);
       gap: 4px 14px;
-      margin: 6px 4px 12px;
+      margin: 6px 0 12px;
       font-size: 13px;
     }
     .diagItem dt {
-      color: var(--muted);
+      color: var(--dg-muted);
     }
     .diagItem dd {
       margin: 0;
@@ -96,8 +320,23 @@
     .diagToken {
       display: inline-block;
       font-size: 12px;
-      margin-right: 8px;
-      color: var(--muted);
+      font-weight: 600;
+      /* The shell's .hint rule would otherwise push this one status below its neighbours. */
+      margin: 0 10px 0 0;
+      color: var(--dg-muted);
+    }
+    .diagToken::before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      margin-right: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      vertical-align: 1px;
+    }
+    .diagTrio .diagToken {
+      font-size: 15px;
     }
     .diagToken.severe,
     .diagToken.failed {
@@ -119,31 +358,105 @@
     }
     .diag table {
       width: 100%;
-      min-width: 560px;
+      min-width: 620px;
+      table-layout: fixed;
       border-collapse: collapse;
       font-size: 13px;
     }
     .diag th,
     .diag td {
       text-align: left;
-      padding: 7px 10px 7px 0;
-      border-bottom: 1px solid var(--line);
+      padding: 9px 14px;
+      border-top: 1px solid var(--dg-line);
       overflow-wrap: anywhere;
     }
     .diag th {
       font-weight: 500;
-      color: var(--muted);
+      color: var(--dg-muted);
+    }
+    .diag thead th {
+      background: var(--dg-head);
+      color: var(--text);
+      font-size: 14px;
+    }
+    .diag th:first-child {
+      width: 22%;
+      padding-left: 19px;
+    }
+    .diagGroup th {
+      font-size: 12px;
+      letter-spacing: 1px;
+      color: var(--dg-accent);
+    }
+    td.diagDiff {
+      background: #352a20;
+    }
+    .diag .diagCard > ul {
+      margin: 8px 0 0;
+      padding-left: 20px;
+      font-size: 12px;
     }
     @media (max-width: 880px) {
       .diag {
-        padding: 15px;
+        padding: 0 15px 20px;
       }
       .diagItem summary {
         grid-template-columns: 1fr 1fr;
       }
+      .diagRowHead,
+      .diagItem.diagRow summary {
+        gap: 8px;
+        padding-inline: 14px;
+      }
+      .diagTrio > div {
+        padding-inline: 14px;
+      }
     }
-    #diagNav[aria-pressed="true"] {
-      background: var(--active-bg);
-      box-shadow: inset 0 0 0 1px var(--active-border);
-      color: var(--active-text);
+    @media (max-width: 680px) {
+      .diagRowHead {
+        display: none;
+      }
+      .diagItem.diagRow summary {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 10px;
+      }
+      .diagRow summary > span[data-label]::before {
+        content: attr(data-label);
+        display: block;
+        color: var(--dg-muted);
+        font-size: 11px;
+      }
+      .diagTrio > div + div {
+        border-left: 0;
+        border-top: 1px solid var(--dg-line);
+      }
+    }
+    /* The narrow shell lays the sidebar out as one wrapping row. */
+    @media (max-width: 880px) {
+      #shell.diagMode aside {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        padding: 6px 10px;
+        overflow: visible;
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      #shell.diagMode nav#apps {
+        padding: 0;
+        gap: 4px;
+      }
+      #shell.diagMode #diagNav,
+      #shell.diagMode #apps .item {
+        width: auto;
+      }
+      #shell.diagMode #tools {
+        position: static;
+        display: flex;
+        margin: 0 0 0 auto;
+        padding: 0;
+        border: 0;
+        background: transparent;
+      }
     }

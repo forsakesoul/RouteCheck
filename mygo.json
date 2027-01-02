@@ -1,7 +1,7 @@
 {
   "name": "RouteCheck",
   "identifier": "dev.forsakesoul.routecheck",
-  "version": "20270101.1.0",
+  "version": "20270102.1.0",
   "updates": {
     "github": "forsakesoul/RouteCheck",
     "publicKey": "u3ihy0ks3JDVnzjcaLQcqQXKPVqzCxwFFgHui4wJcvM=",

@@ -133,7 +133,12 @@ func TestDiagSendGate(t *testing.T) {
 		if name == "not granted" && (proxyReads != 0 || it.Reason != "本轮未授权站点请求" || r.Summary.Completeness.Applicable != 4) {
 			t.Fatalf("%s: %d %+v %+v", name, proxyReads, it, r.Summary)
 		}
-		if name != "not granted" && (!strings.Contains(it.Reason, "未发送请求") || r.Summary.Completeness.Applicable != 7) {
+		// An incomplete snapshot also leaves the rule scope unverified rather than inapplicable.
+		applicable := 7
+		if name == "tun unknown" || name == "unstable baseline" || name == "no network" {
+			applicable = 8
+		}
+		if name != "not granted" && (!strings.Contains(it.Reason, "未发送请求") || r.Summary.Completeness.Applicable != applicable) {
 			t.Fatalf("%s: %+v %+v", name, it, r.Summary)
 		}
 	}

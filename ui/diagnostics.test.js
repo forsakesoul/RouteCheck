@@ -364,6 +364,128 @@ test("the page can be left while the basic check is busy", () => {
   assert.equal(p.run("busy"), true);
 });
 
+const panelHidden = /id="diagScope" aria-label="检测项与授权" hidden/;
+
+test("the sidebar highlights the diagnostics entry alone, across repaints", () => {
+  const p = page();
+  const apps = () => p.$("apps").innerHTML;
+  assert.match(apps(), /class="item active"/);
+  p.open();
+  for (const repaint of ["render()", "busy = true; render()"]) {
+    p.run(repaint);
+    assert.doesNotMatch(apps(), /class="item active"/);
+    assert.equal(p.$("diagNav").getAttribute("aria-pressed"), "true");
+  }
+  // Only desktop clients are listed, and the way back stays usable while a task runs.
+  assert.match(apps(), /Codex 桌面/);
+  assert.doesNotMatch(apps(), /Codex CLI|GitHub/);
+  assert.match(p.$("tools").innerHTML, /<button class="link" onclick="closeDiagnostics\(\)">/);
+  p.run("busy = false; closeDiagnostics()");
+  assert.match(apps(), /class="item active"/);
+  assert.match(apps(), /Codex CLI/);
+  assert.equal(p.$("diagNav").getAttribute("aria-pressed"), "false");
+});
+
+test("folding the panel or leaving drops both grants and reads nothing", async () => {
+  const p = page();
+  p.open();
+  assert.match(p.root.innerHTML, panelHidden);
+  assert.doesNotMatch(p.root.innerHTML, /完整结果|data-act="matrix"/);
+  const grant = () => {
+    p.click("panel");
+    p.change("consent", { checked: true });
+    p.change("external", { checked: true });
+    assert.doesNotMatch(p.root.innerHTML, panelHidden);
+  };
+  const checked = /data-field="(consent|external)"[^>]*checked/;
+  for (const leave of [() => p.click("panel"), () => { p.click("back"); p.open(); }, () => { p.run("selectApp(1)"); p.open(); }]) {
+    grant();
+    assert.match(p.root.innerHTML, checked);
+    leave();
+    assert.match(p.root.innerHTML, panelHidden);
+    assert.doesNotMatch(p.root.innerHTML, checked);
+  }
+  await p.flush();
+  assert.deepEqual(p.diagCalls(), []);
+});
+
+test("an admitted start folds the panel and keeps cancel and revoke outside it", async () => {
+  for (const refused of [false, true]) {
+    const p = page({ "Diagnostics.Start": () => { if (refused) throw new Error("已有一轮"); return running(1); } });
+    p.open();
+    p.click("panel");
+    p.change("consent", { checked: true });
+    p.click("start");
+    await p.flush();
+    assert.equal(panelHidden.test(p.root.innerHTML), !refused);
+    const outside = p.root.innerHTML.slice(0, p.root.innerHTML.indexOf('id="diagScope"'));
+    assert.match(outside, /data-act="revoke"/);
+    assert.equal(/data-act="cancel"/.test(outside), !refused);
+    assert.equal(/已有一轮/.test(outside), refused);
+    if (!refused) assert.equal(p.document.activeElement.getAttribute("data-key"), "cancel");
+  }
+});
+
+test("a first round in progress offers no second start and keeps the keyboard usable", async () => {
+  // Never settling keeps the page in the moment between the click and the admission.
+  for (const start of [() => new Promise(() => {}), () => running(1)]) {
+    const p = page({ "Diagnostics.Start": start, "Diagnostics.State": () => running(1) });
+    p.open();
+    p.click("panel");
+    assert.equal(p.document.activeElement.getAttribute("data-key"), "client");
+    p.change("consent", { checked: true });
+    p.click("start");
+    await p.flush();
+    assert.match(p.root.innerHTML, /第一轮诊断进行中/);
+    assert.doesNotMatch(p.root.innerHTML, /还没有报告|data-key="scopeOpen"/);
+    assert.match(p.root.innerHTML, /data-act="revoke"/);
+    if (panelHidden.test(p.root.innerHTML)) p.click("panel");
+    else { p.click("panel"); p.click("panel"); }
+    assert.equal(p.document.activeElement.getAttribute("data-key"), "scopeToggle");
+    await p.tick();
+    assert.equal(p.document.activeElement.getAttribute("data-key"), "scopeToggle");
+    assert.match(p.root.innerHTML, /第一轮诊断进行中/);
+  }
+});
+
+test("source and status filters count the rows they show and leave the summary alone", () => {
+  const p = page();
+  p.open();
+  const state = syntheticState();
+  const base = state.Report.Items[1];
+  state.Report.Items.push(
+    { ...base, ID: "ice-chrome", Source: "browser", Unwired: true },
+    { ...base, ID: "http-chatgpt", Unasked: true },
+    { ...base, ID: "snapshot-1", Status: "complete" },
+    { ...base, ID: "http-routecheck", Status: "failed", Verdict: "warn" },
+  );
+  p.run("diagApply(" + JSON.stringify(state) + ")");
+  const rows = () => [...p.root.innerHTML.matchAll(/class="diagItem diagRow" data-key="item-([a-z0-9-]+)"/g)].map((m) => m[1]);
+  const summary = () => /<section class="diagCard diagVerdict[\s\S]*?<\/section>/.exec(p.root.innerHTML)[0];
+  const whole = summary();
+  // Risk first, then the sampling state, keeping the backend order within a rank.
+  assert.deepEqual(rows(), ["config", "http-routecheck", "http-claude", "snapshot-1", "ice-chrome", "http-chatgpt"]);
+  assert.match(p.root.innerHTML, /未验证 3 项中含未接入 1 项、未授权 1 项/);
+  assert.match(p.root.innerHTML, /完整结果 \/ 适用项<\/small><b>0 \/ 2<\/b>/);
+  assert.match(p.root.innerHTML, /diagToken complete">已取得<\/span><small>无法判定/);
+  assert.match(p.root.innerHTML, /diagToken warn">警告<\/span><small>检测失败/);
+  assert.match(p.root.innerHTML, /diagToken unwired">未接入<\/span><\/span>/);
+  for (const from of ["all", "specified", "system", "browser"]) {
+    p.click("from", from);
+    for (const filter of ["all", "abnormal", "unverified", "failed", "hint"]) {
+      p.click("filter", filter);
+      const count = Number(new RegExp(`data-key="filter-${filter}" aria-pressed="true">\\S+ (\\d+)<`).exec(p.root.innerHTML)[1]);
+      assert.equal(rows().length, count, from + " " + filter);
+      assert.equal(summary(), whole);
+      assert.match(p.root.innerHTML, /三站 HTTP 明细/);
+    }
+    p.click("from", from);
+    assert.match(p.root.innerHTML, /data-key="filter-all" aria-pressed="true"/);
+    assert.equal(/本版本未接入指定线路/.test(p.root.innerHTML), from === "specified");
+  }
+  assert.deepEqual(p.diagCalls(), []);
+});
+
 test("renders what the backend returns", { skip: !backendState }, () => {
   const p = page();
   p.open();
@@ -373,6 +495,8 @@ test("renders what the backend returns", { skip: !backendState }, () => {
   // The backend already dropped or coded the hostile text.
   assert.doesNotMatch(html, /onerror/);
   assert.match(html, /链路项 01/);
+  assert.match(html, /检测域分流（按规则推算）/);
+  assert.match(html, /未发现检测域专用规则/);
   assert.match(html, /claude\.ai/);
   assert.match(html, /三站 HTTP 明细 · 14 项/);
   assert.match(html, /已授权站点采样 · 浏览器/);

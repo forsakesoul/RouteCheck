@@ -306,9 +306,48 @@ def routes():
     if sys.argv[2]=='offline':
         m['block']('offline','controller')
     return sys.argv[2] if sys.argv[2]!='change' or not (root/'changed').exists() else 'different'
+def ready(): (root/('ready.%d'%os.getpid())).touch()
+real_pause=m['pause']
+def pause():
+    m['pause']=real_pause
+    ready()
+    real_pause()
+m['pause']=pause
+# Production gives up on a busy stats lock after a few milliseconds and loses the count.
+# Exact totals need every writer in, so this worker waits longer on the real lock.
+real_summarize=m['summarize']
+def summarize():
+    real,end=m['fcntl'],time.monotonic()+2
+    class Patient:
+        def __getattr__(self,name): return getattr(real,name)
+        def flock(self,fd,op):
+            while True:
+                try: return real.flock(fd,op)
+                except BlockingIOError:
+                    if time.monotonic()>=end: raise
+                    time.sleep(.002)
+    # Production swallows every failure, so note what left its frame for the parent to report.
+    def note(frame,event,arg):
+        if event=='exception':
+            with (root/('stats-error.%d'%os.getpid())).open('a') as f: print(arg[0].__name__,arg[1],file=f)
+        return note
+    m['fcntl']=Patient()
+    sys.settrace(lambda frame,event,arg: note if frame.f_code is real_summarize.__code__ else None)
+    try:
+        real_summarize()
+    finally:
+        sys.settrace(None)
+        m['fcntl']=real
+m['summarize']=summarize
 def trace(family):
     with (root/'calls').open('a') as f:
         print(family,file=f)
+    if sys.argv[2]=='fail':
+        ready()
+        end=time.monotonic()+7
+        while not (root/'go').exists():
+            assert time.monotonic()<end
+            time.sleep(.005)
     if sys.argv[2]=='change':
         (root/'changed').touch()
     time.sleep(.2)
@@ -319,11 +358,36 @@ if sys.argv[2]=='proxy':
     os.environ['HTTPS_PROXY']='http://127.0.0.1:18763'
 m['main']()
 """
+# A failing round is released only once every submission of the batch has joined it.
+def barrier(key,jobs):
+    end=time.monotonic()+6
+    while True:
+        codes={job.pid:job.poll() for job in jobs}
+        missing=[job.pid for job in jobs if not (root/('ready.%d'%job.pid)).exists()]
+        exited=any(code is not None for code in codes.values())
+        if not exited and not missing: return
+        if exited or time.monotonic()>=end: break
+        time.sleep(.005)
+    for job in jobs: job.kill()
+    errs={job.pid:job.communicate()[1] for job in jobs}
+    calls=(root/'calls').read_text() if (root/'calls').exists() else ''
+    raise AssertionError('barrier %s: %s missing=%s returncodes=%s stderr=%s calls=%r'%(key,'early exit' if exited else 'timeout',missing,codes,errs,calls))
 def batch(key,n,expected,probes):
-    jobs=[subprocess.Popen([sys.executable,'-I','-c',worker,str(root),key],stderr=subprocess.PIPE) for _ in range(n)]
-    for job in jobs:
-        _,err=job.communicate(timeout=8)
-        assert job.returncode==expected,(key,job.returncode,err)
+    (root/'go').unlink(missing_ok=True)
+    jobs=[]
+    try:
+        for _ in range(n):
+            jobs.append(subprocess.Popen([sys.executable,'-I','-c',worker,str(root),key],stderr=subprocess.PIPE))
+        if key=='fail':
+            barrier(key,jobs)
+            (root/'go').touch()
+        for job in jobs:
+            _,err=job.communicate(timeout=8)
+            assert job.returncode==expected,(key,job.returncode,err)
+    finally:
+        for job in jobs:
+            if job.poll() is None: job.kill()
+            job.wait()
     calls=(root/'calls').read_text().splitlines()
     assert sorted(calls)==sorted(['-4','-6']*probes),(key,calls)
 batch('same',8,0,1)
@@ -360,6 +424,11 @@ batch('new',1,0,8)
 	counts := map[string]int{}
 	for _, r := range v.History {
 		counts[r.Probe]++
+	}
+	notes, _ := filepath.Glob(filepath.Join(dir, "stats-error.*"))
+	for _, name := range notes {
+		b, _ := os.ReadFile(name)
+		t.Logf("%s: %s", filepath.Base(name), b)
 	}
 	if v.Summary.Total != int64(len(v.History)) || v.Summary.Blocked != 8 || v.Summary.Shared != int64(counts["shared"]) || v.Summary.Live != 8 {
 		t.Fatal("concurrent hourly stats", v.Summary, counts)

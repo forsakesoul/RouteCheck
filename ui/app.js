@@ -363,6 +363,9 @@
       "Gemini 网页",
       "百度 / QQ",
     ];
+    // Indices into names. Diagnostics is about desktop processes, so its sidebar
+    // leaves out the CLI and web entries.
+    const desktopApps = [0, 2, 4];
     const targets = [
       "api.anthropic.com",
       "chatgpt.com",
@@ -1200,15 +1203,15 @@
       if (item.report && !item.report.Pass && !item.applied) return "bad";
       return "pending";
     }
-    function render() {
-      stopFlow();
-      mapVisible = false;
-      mapVisibility.disconnect();
-      mapSize.disconnect();
-      $("settings").disabled = $("version").disabled = busy || !versionInfo;
-      const lock = busy ? "disabled" : "";
+    // The sidebar follows one fact, whether diagnostics is showing, so that no
+    // later repaint can highlight an app beside it.
+    function renderNav() {
+      const diag = diagView.visible, lock = busy ? "disabled" : "";
+      $("shell").classList.toggle("diagMode", diag);
+      $("appsCaption").textContent = diag ? "桌面客户端" : "应用配置　 /　 APPS";
+      $("diagCaption").hidden = !diag;
       const summary = $("asideSummary");
-      if (snapshot && all.length) {
+      if (!diag && snapshot && all.length) {
         let okCount = 0, badCount = 0, waitCount = 0;
         for (const item of all) {
           const st = appStatus(item);
@@ -1227,18 +1230,31 @@
       $("apps").innerHTML = names
         .map(
           (n, i) => {
+            if (diag && !desktopApps.includes(i)) return "";
             const st = snapshot ? appStatus(all[i]) : "";
             const stLabel = st === "ok" ? "已通过" : st === "bad" ? "未通过" : "待检查";
-            return `<button ${lock} class="item ${idx === i ? "active" : ""}" onclick="selectApp(${i})"><span class="icon i${i < 3 ? 1 : 2}">${["✳", ">_", "◫", "Λ", "Λ", "▷", "⑂", "✦", "◎"][i]}</span><span class="app-meta"><b>${n}</b><small>${esc(all[i]?.to || targets[i])}</small></span><span class="app-right">${st ? `<i class="sdot ${st}" title="${stLabel}"></i>` : ""}<span class="inc-mark">${all[i]?.included ? "✓" : ""}</span></span></button>`;
+            return `<button ${lock} class="item ${!diag && idx === i ? "active" : ""}" onclick="selectApp(${i})"><span class="icon i${i < 3 ? 1 : 2}">${["✳", ">_", "◫", "Λ", "Λ", "▷", "⑂", "✦", "◎"][i]}</span><span class="app-meta"><b>${n}</b><small>${esc(all[i]?.to || targets[i])}</small></span><span class="app-right">${st ? `<i class="sdot ${st}" title="${stLabel}"></i>` : ""}<span class="inc-mark">${all[i]?.included ? "✓" : ""}</span></span></button>`;
           },
         )
         .join("");
-      $("tools").innerHTML = snapshot
-        ? `<button ${lock} onclick="importFile()">导入 YAML</button><button ${lock} onclick="exportFile()">导出所选</button><button onclick="undoCopy()" ${undo && !busy ? "" : "disabled"}>撤销副本变更</button><button ${lock} onclick="refreshData()">刷新并重载副本</button><button class="link" onclick="revoke()">撤销读取授权</button>`
-        : "";
+      // Leaving stays available while a task holds the app buttons.
+      $("tools").innerHTML = diag
+        ? `<button class="link" onclick="closeDiagnostics()">← 全部应用配置</button>${snapshot ? '<button class="link" onclick="revoke()">撤销读取授权</button>' : ""}`
+        : snapshot
+          ? `<button ${lock} onclick="importFile()">导入 YAML</button><button ${lock} onclick="exportFile()">导出所选</button><button onclick="undoCopy()" ${undo && !busy ? "" : "disabled"}>撤销副本变更</button><button ${lock} onclick="refreshData()">刷新并重载副本</button><button class="link" onclick="revoke()">撤销读取授权</button>`
+          : "";
       $("connection").innerHTML = snapshot
         ? `本机代理 · ${esc(snapshot.Mode)}<p class="muted">TUN ${snapshot.Tun ? "开启" : "关闭"} · ${snapshot.At}</p>`
         : "本机代理 · 未授权";
+    }
+    function render() {
+      stopFlow();
+      mapVisible = false;
+      mapVisibility.disconnect();
+      mapSize.disconnect();
+      $("settings").disabled = $("version").disabled = busy || !versionInfo;
+      const lock = busy ? "disabled" : "";
+      renderNav();
       if (!snapshot) {
         $("view").inert = false;
         $("view").innerHTML =

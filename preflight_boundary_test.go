@@ -5,7 +5,7 @@ import "testing"
 // A killed leader leaves a boundary that later arrivals cannot erase, whoever takes the lock first.
 func TestPreflightOrphanedRound(t *testing.T) {
 	runPreflightPython(t, `
-import pathlib
+import atexit,pathlib
 root=pathlib.Path(sys.argv[1])
 `+"WORKER='''"+preflightHarness+`
 root,mode,name=sys.argv[1],sys.argv[2],sys.argv[3]
@@ -41,21 +41,47 @@ if mode=='oldex':
     m['try_lock']=try_lock
 m['main']()
 '''
+children=[]
+def reap():
+    for job in children:
+        if job.poll() is None: job.kill()
+        job.wait()
+atexit.register(reap)
 def start(case,mode,name):
     job=subprocess.Popen([sys.executable,'-I','-c',WORKER,str(case),mode,name],stderr=subprocess.PIPE,text=True)
+    children.append(job)
     job.case=case
     return job
 def end(job):
     _,err=job.communicate(timeout=20)
     assert job.returncode in (0,2,-9),err
     return job.returncode
-def wait_for(path):
+def recorded(case):
+    return (case/'calls').read_text() if (case/'calls').exists() else ''
+# Every job given here must still be running when the condition holds.
+def wait_for(case,what,ready,jobs):
     stop=time.monotonic()+8
-    while not path.exists():
-        assert time.monotonic()<stop,path
+    while True:
+        exited=any(job.poll() is not None for job in jobs)
+        if not exited and ready(): return
+        if exited or time.monotonic()>=stop: break
         time.sleep(.005)
+    codes={job.pid:job.poll() for job in jobs}
+    reap()
+    errs={job.pid:job.stderr.read() for job in jobs}
+    raise AssertionError('%s waiting for %s: %s returncodes=%s stderr=%s calls=%r'%(case.name,what,'early exit' if exited else 'timeout',codes,errs,recorded(case)))
+def marker(case,name,jobs): wait_for(case,name,(case/name).exists,jobs)
+# The calls file exists before its lines do; killing the leader then would lose its round.
+def leading(case,jobs):
+    wait_for(case,'both leader lines',lambda:sorted(recorded(case).splitlines(True))==['leader -4\n','leader -6\n'],jobs)
+# One round is one line for each address family under one name.
 def calls(case):
-    return [line.split()[0] for line in (case/'calls').read_text().splitlines()][::2]
+    rounds={}
+    for line in recorded(case).splitlines():
+        name,family=line.split()
+        rounds.setdefault(name,[]).append(family)
+    assert all(sorted(f)==['-4','-6'] for f in rounds.values()),(case.name,rounds)
+    return list(rounds)
 def cause(case):
     rows=[json.loads(p.read_text()) for p in (case/'history').glob('*.json')]
     return sorted(r.get('cause','') for r in rows)
@@ -63,12 +89,12 @@ def cause(case):
 for first,waiter in (('ok','old'),('other','old'),('ok','oldex')):
     case=root/(first+'-'+waiter); (case/'history').mkdir(mode=0o700,parents=True)
     if waiter=='oldex':
-        old=start(case,waiter,'old'); wait_for(case/'old.ex')
-        leader=start(case,'hang','leader'); wait_for(case/'calls')
-        (case/'old.go').touch(); wait_for(case/'old.held')
+        old=start(case,waiter,'old'); marker(case,'old.ex',[old])
+        leader=start(case,'hang','leader'); leading(case,[old,leader])
+        (case/'old.go').touch(); marker(case,'old.held',[old,leader])
     else:
-        leader=start(case,'hang','leader'); wait_for(case/'calls')
-        old=start(case,waiter,'old'); wait_for(case/'old.held')
+        leader=start(case,'hang','leader'); leading(case,[leader])
+        old=start(case,waiter,'old'); marker(case,'old.held',[leader,old])
     leader.kill(); leader.communicate()
     newcomer=end(start(case,first,'newcomer'))
     (case/'old.go').touch()
@@ -77,14 +103,16 @@ for first,waiter in (('ok','old'),('other','old'),('ok','oldex')):
     print(first,waiter,'newcomer',newcomer,'old',resumed,'later',recovered,'rounds',calls(case),cause(case))
     assert (newcomer,resumed,recovered)==(0,2,0),(first,waiter,newcomer,resumed,recovered)
     assert cause(case).count('interrupted')==1 and 'old' not in calls(case)
+    assert 'leader' in calls(case),(case.name,calls(case))
 
 # Fresh submissions arriving together after a crash are not treated as the dead round's waiters.
 case=root/'fresh'; (case/'history').mkdir(mode=0o700,parents=True)
-leader=start(case,'hang','leader'); wait_for(case/'calls')
+leader=start(case,'hang','leader'); leading(case,[leader])
 leader.kill(); leader.communicate()
 codes=[end(j) for j in [start(case,'ok','n%d'%i) for i in range(8)]]
 print('after crash, 8 fresh',codes,'rounds',calls(case))
 assert codes==[0]*8 and len(calls(case))==2
+assert 'leader' in calls(case) and set(calls(case))&{'n%d'%i for i in range(8)},calls(case)
 `)
 }
 
