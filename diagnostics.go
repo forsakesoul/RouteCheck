@@ -258,7 +258,8 @@ func (d *Diagnostics) collect(ctx context.Context, round int, req DiagRequest) (
 	if err != nil {
 		return nil, err
 	}
-	base, err := d.sample(ctx, socket)
+	business := diagBusinessHosts[req.Client]
+	base, err := d.sample(ctx, socket, business)
 	if err != nil {
 		return nil, errDiagRead
 	}
@@ -269,7 +270,7 @@ func (d *Diagnostics) collect(ctx context.Context, round int, req DiagRequest) (
 	// Every probe has closed its connection before the second snapshot.
 	sent.done.Wait()
 	if err == nil {
-		current, err = d.sample(ctx, socket)
+		current, err = d.sample(ctx, socket, business)
 	}
 	if err != nil {
 		failure, err = "第二次快照读取失败", errDiagRead
@@ -468,11 +469,17 @@ func redact(report *DiagReport) {
 	}
 }
 
+// wholeRound guards every comparison: evidence taken while anything may have
+// moved is shown but never set against other evidence.
+func wholeRound(samples [2]diagSample, failure string) bool {
+	return failure == "" && samples[0].stable() && samples[1].stable() && samples[0].after == samples[1].after
+}
+
 // probeBinding carries real fingerprints only when both snapshots are whole,
 // stable and equal. A result taken under anything else is kept but not compared.
 func probeBinding(round int, samples [2]diagSample, failure string, result diagProbe) DiagBinding {
 	first, second := samples[0].context(), samples[1].context()
-	whole := failure == "" && samples[0].stable() && samples[1].stable() && samples[0].after == samples[1].after
+	whole := wholeRound(samples, failure)
 	field := func(x, y string) string {
 		switch {
 		case whole:
@@ -601,6 +608,9 @@ func observations(round int, req DiagRequest, samples [2]diagSample, failure str
 		}
 		out = append(out, o)
 	}
+
+	out = append(out, scopeObservation(req, samples, failure, bind("本机内核", "内核只读接口", sampled,
+		across(base.Network, current.Network, both), across(base.Config, current.Config, both), across(base.Selection, current.Selection, both))))
 
 	for _, pending := range []struct{ id, name, channel, source string }{
 		{"dns-system", "系统 DNS", "dns", "system"},

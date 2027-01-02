@@ -66,7 +66,7 @@ type diagConn struct {
 	ID, Start, Network, Inbound, InboundName *string
 	Host, SniffHost, Process, ProcessPath    *string
 	DestinationIP, DestinationPort           *string
-	SourcePort, Rule                         *string
+	SourcePort, Rule, RulePayload            *string
 	Chains                                   []string
 }
 
@@ -82,6 +82,8 @@ type diagSample struct {
 	read, listed bool
 	conns        []diagConn
 	bad          int
+	// scope is derived from the rules of the read that gave after.
+	scope diagScope
 }
 
 // merge never picks one end of a sample that changed underneath the read.
@@ -223,7 +225,8 @@ func parseConnections(records []json.RawMessage) (out []diagConn, bad int) {
 			continue
 		}
 		c := diagConn{
-			ID: jsonText(fields["id"]), Start: jsonText(fields["start"]), Rule: jsonText(fields["rule"]),
+			ID: jsonText(fields["id"]), Start: jsonText(fields["start"]),
+			Rule: jsonText(fields["rule"]), RulePayload: jsonText(fields["rulePayload"]),
 			Network: jsonText(meta["network"]), Inbound: jsonText(meta["type"]), InboundName: jsonText(meta["inboundName"]),
 			Host: jsonText(meta["host"]), SniffHost: jsonText(meta["sniffHost"]),
 			Process: jsonText(meta["process"]), ProcessPath: jsonText(meta["processPath"]),
@@ -534,8 +537,8 @@ func present(raw json.RawMessage, out any) bool {
 	return len(raw) > 0 && string(raw) != "null" && json.Unmarshal(raw, out) == nil
 }
 
-// readFingerprint asks the kernel only for the fields it hashes.
-func (d *Diagnostics) readFingerprint(ctx context.Context, socket string) (diagFingerprint, error) {
+// readFingerprint keeps hashes and the rule scope only; the replies are dropped.
+func (d *Diagnostics) readFingerprint(ctx context.Context, socket, business string) (diagFingerprint, diagScope, error) {
 	var configs struct{ Mode, Tun json.RawMessage }
 	var rules struct{ Rules json.RawMessage }
 	var proxies struct{ Proxies json.RawMessage }
@@ -544,13 +547,16 @@ func (d *Diagnostics) readFingerprint(ctx context.Context, socket string) (diagF
 		out  any
 	}{{"configs", &configs}, {"rules", &rules}, {"proxies", &proxies}} {
 		if err := d.get(ctx, socket, item.path, item.out); err != nil {
-			return diagFingerprint{}, err
+			return diagFingerprint{}, diagScope{}, err
 		}
 	}
 	var fp diagFingerprint
 	var mode string
 	var tun struct{ Enable *bool }
-	var list []struct{ Type, Payload, Proxy *string }
+	var list []struct {
+		Type, Payload, Proxy *string
+		Extra                json.RawMessage
+	}
 	var nodes map[string]*struct{ Now, Type *string }
 	modeOK := present(configs.Mode, &mode) && mode != ""
 	if modeOK {
@@ -564,11 +570,17 @@ func (d *Diagnostics) readFingerprint(ctx context.Context, socket string) (diagF
 		}
 	}
 	rulesOK := present(rules.Rules, &list)
+	parsed := make([]diagRule, 0, len(list))
 	for _, r := range list {
-		rulesOK = rulesOK && r.Type != nil && r.Payload != nil && r.Proxy != nil
+		disabled, ok := ruleDisabled(r.Extra)
+		if rulesOK = rulesOK && ok && r.Type != nil && r.Payload != nil && r.Proxy != nil; rulesOK {
+			parsed = append(parsed, diagRule{*r.Type, *r.Payload, *r.Proxy, disabled})
+		}
 	}
+	var scope diagScope
 	if modeOK && tunOK && rulesOK {
-		fp.Config = fingerprint(mode, *tun.Enable, list)
+		fp.Config = fingerprint(mode, *tun.Enable, parsed)
+		scope = scopeOf(parsed, business)
 	}
 	nodesOK := present(proxies.Proxies, &nodes)
 	for _, n := range nodes {
@@ -582,15 +594,15 @@ func (d *Diagnostics) readFingerprint(ctx context.Context, socket string) (diagF
 		slices.Sort(addresses)
 		fp.Network = fingerprint(addresses)
 	}
-	return fp, nil
+	return fp, scope, nil
 }
 
 // sample reads fingerprint, connections, fingerprint. On error it returns what
 // it had already obtained.
-func (d *Diagnostics) sample(ctx context.Context, socket string) (diagSample, error) {
+func (d *Diagnostics) sample(ctx context.Context, socket, business string) (diagSample, error) {
 	var s diagSample
 	var err error
-	if s.before, err = d.readFingerprint(ctx, socket); err != nil {
+	if s.before, _, err = d.readFingerprint(ctx, socket, business); err != nil {
 		return s, err
 	}
 	var data struct{ Connections json.RawMessage }
@@ -603,6 +615,6 @@ func (d *Diagnostics) sample(ctx context.Context, socket string) (diagSample, er
 	if s.listed = present(data.Connections, &records); s.listed {
 		s.conns, s.bad = parseConnections(records)
 	}
-	s.after, err = d.readFingerprint(ctx, socket)
+	s.after, s.scope, err = d.readFingerprint(ctx, socket, business)
 	return s, err
 }

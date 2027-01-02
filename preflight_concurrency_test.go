@@ -126,15 +126,50 @@ expect((0,0,'cache','',''),'other_key',1000,fails=[['x',now,'ip']])
 // Eight real interpreters contend on the real lock file. Only the exit probe is replaced.
 func TestPreflightConcurrentProcesses(t *testing.T) {
 	runPreflightPython(t, `
-import pathlib,signal
+import atexit,pathlib,signal
 root=pathlib.Path(sys.argv[1])
 `+"WORKER='''"+preflightHarness+`
 root,mode,limit=sys.argv[1],sys.argv[2],float(sys.argv[3])
 m=load(root)
 m['SOFT_LIMIT']=limit
+def ready(): open(root+'/ready.%d'%os.getpid(),'w').close()
+real_pause=m['pause']
+def pause():
+    m['pause']=real_pause
+    ready()
+    real_pause()
+m['pause']=pause
+# Production waits 50 ms for the detail database and then loses the row. The case that
+# counts every row waits longer on the same database.
+real_archive=m['archive']
+def archive(*args):
+    import sqlite3
+    real=sqlite3.connect
+    def connect(database,**options):
+        assert os.path.basename(database)=='.details-v1.sqlite',database
+        return real(database,**dict(options,timeout=2))
+    # Production swallows every failure, so note what left its frame for the parent to report.
+    def note(frame,event,arg):
+        if event=='exception':
+            with open(root+'/stats-error.%d'%os.getpid(),'a') as f: print(arg[0].__name__,arg[1],file=f)
+        return note
+    sqlite3.connect=connect
+    sys.settrace(lambda frame,event,arg: note if frame.f_code is real_archive.__code__ else None)
+    try:
+        real_archive(*args)
+    finally:
+        sys.settrace(None)
+        sqlite3.connect=real
+if os.path.exists(root+'/patient'): m['archive']=archive
 def trace(family):
     with open(root+'/calls','a') as f: f.write(mode+' '+family+'\\n')
     if mode=='hang' and family=='-4': time.sleep(30)
+    if mode=='fail':
+        ready()
+        end=time.monotonic()+9
+        while not os.path.exists(root+'/go'):
+            assert time.monotonic()<end
+            time.sleep(.005)
     time.sleep(.4)
     if mode=='fail' and family=='-6': m['block']('failure')
 m['trace']=trace
@@ -142,8 +177,15 @@ if mode=='local':
     m['check_proxy_absent']=lambda: m['block']('local failure')
 m['main']()
 '''
+children=[]
+def reap():
+    for job in children:
+        if job.poll() is None: job.kill()
+        job.wait()
+atexit.register(reap)
 def start(case,mode,limit=10.5):
     job=subprocess.Popen([sys.executable,'-I','-c',WORKER,str(case),mode,str(limit)],stderr=subprocess.PIPE,text=True)
+    children.append(job)
     job.began=time.monotonic()
     return job
 def finish(label,jobs,limit=12.5):
@@ -157,9 +199,26 @@ def finish(label,jobs,limit=12.5):
     print('%-28s exits=%s max_wait=%.2fs probe_rounds_total=%d'%(label,codes,max(waits),calls))
     assert max(waits)<limit
     return codes,calls
+# Every process of the batch must be inside the round before the event under test happens.
+def barrier(label,case,jobs,others=(),until=lambda:True):
+    end=time.monotonic()+8
+    while True:
+        codes={job.pid:job.poll() for job in [*jobs,*others]}
+        missing=[job.pid for job in jobs if not (case/('ready.%d'%job.pid)).exists()]
+        exited=any(code is not None for code in codes.values())
+        if not exited and not missing and until(): return
+        if exited or time.monotonic()>=end: break
+        time.sleep(.005)
+    reap()
+    errs={job.pid:job.stderr.read() for job in [*jobs,*others]}
+    calls=(case/'calls').read_text() if (case/'calls').exists() else ''
+    raise AssertionError('barrier %s: %s missing=%s returncodes=%s stderr=%s calls=%r'%(label,'early exit' if exited else 'timeout',missing,codes,errs,calls))
 def batch(label,case,mode,n=8,limit=10.5):
     jobs=[start(case,mode,limit) for _ in range(n)]
     for job in jobs: job.case=case
+    if mode=='fail':
+        barrier(label,case,jobs)
+        (case/'go').touch()
     return finish(label,jobs)
 def new(name):
     case=root/name
@@ -202,7 +261,7 @@ leader=start(case,'hang'); leader.case=case
 wait_for(case/'calls')
 jobs=[start(case,'ok') for _ in range(7)]
 for job in jobs: job.case=case
-time.sleep(1.5)
+barrier('leader killed',case,jobs,[leader],lambda:len((case/'calls').read_text().splitlines())>=2)
 leader.kill()
 assert finish('leader killed, 7 waiters',jobs)==([2]*7,1)
 leader.communicate()
@@ -210,12 +269,14 @@ assert causes(case,8).count('interrupted')==7
 assert batch('next submission after kill',case,'ok',1)==([0],2)
 
 case=new('slow')
+(case/'patient').touch()
 hold=Hold(case)
 codes,rounds=batch('8 behind stuck lock',case,'ok',limit=1.5)
 assert codes==[2]*8 and rounds==0
 assert causes(case,8)==['lock_timeout']*8
 assert all(json.loads(p.read_text())['status']=='blocked' for p in (case/'history').glob('*.json'))
 import sqlite3
+print('stats errors',{p.name:p.read_text() for p in case.glob('stats-error.*')})
 with sqlite3.connect(case/'history'/'.details-v1.sqlite') as db:
     assert db.execute('select count(*) from events').fetchone()[0]==8
 hold.release()
@@ -224,7 +285,7 @@ case=new('corrupt')
 hold=Hold(case)
 jobs=[start(case,'ok') for _ in range(8)]
 for job in jobs: job.case=case
-time.sleep(1.5)
+barrier('partial write',case,jobs)
 hold.write(b'{"v":2,"ok":[')
 hold.release()
 codes,rounds=finish('8 waiting, partial write',jobs)
@@ -236,7 +297,7 @@ assert batch('next after corruption',case,'ok',1)==([0],1)
 case=new('overwritten')
 hold=Hold(case)
 job=start(case,'ok'); job.case=case
-time.sleep(1.0)
+barrier('failure then later success',case,[job])
 now=time.clock_gettime_ns(time.CLOCK_MONOTONIC)
 hold.write(json.dumps({'v':2,'ok':[KEY,time.time_ns(),now],'run':None,'fails':[[KEY,now,'ip']]}).encode())
 hold.release()
@@ -259,6 +320,47 @@ try:
     raise AssertionError('old hook would accept the new document')
 except ValueError:
     pass
+`)
+}
+
+// Statistics are best effort: a submission must finish while other writers keep both
+// stores locked, losing its own counts rather than waiting for them.
+func TestPreflightBusyStatistics(t *testing.T) {
+	runPreflightPython(t, `
+import pathlib,sqlite3
+root=pathlib.Path(sys.argv[1])
+`+"WORKER='''"+preflightHarness+`
+load(sys.argv[1])['main']()
+'''
+log=root/'history'
+log.mkdir(mode=0o700)
+def private(path): return os.open(path,os.O_RDWR|os.O_CREAT,0o600)
+lock=private(log/'.hours-lock')
+fcntl.flock(lock,fcntl.LOCK_EX)
+os.close(private(log/'.details-v1.sqlite'))
+holder=sqlite3.connect(log/'.details-v1.sqlite',isolation_level=None)
+holder.execute('create table events (id text primary key, payload text not null) without rowid')
+holder.execute('begin immediate')
+def submit():
+    known=set(log.glob('*.json'))
+    job=subprocess.run([sys.executable,'-I','-c',WORKER,str(root)],capture_output=True,text=True,timeout=12)
+    assert job.returncode==0,(job.returncode,job.stderr)
+    new=set(log.glob('*.json'))-known
+    assert len(new)==1 and json.loads(new.pop().read_text())['status']=='passed'
+def counted():
+    hours=log/'.hours-v1'
+    total=sum(row[0] for row in json.loads(hours.read_text()).values()) if hours.exists() else 0
+    return total,holder.execute('select count(*) from events').fetchone()[0]
+try:
+    submit()
+    assert counted()==(0,0),counted()
+    holder.execute('rollback')
+    fcntl.flock(lock,fcntl.LOCK_UN)
+    submit()
+    assert counted()==(1,1),counted()
+finally:
+    holder.close()
+    os.close(lock)
 `)
 }
 
@@ -386,16 +488,19 @@ for name,code,body,want,cause in cases:
 // npm overlaps the other host checks, never precedes the local gate, and failures keep their order.
 func TestPreflightLocalOverlap(t *testing.T) {
 	runPreflightPython(t, `
-import contextlib,io
+import contextlib,io,threading
 subprocess.run=subprocess.check_output=forbidden
 socket.socket.connect=forbidden
 def run(name,**updates):
     root=os.path.join(sys.argv[1],name); os.makedirs(root)
     m=load(root)
     seen=[]
-    def stub(label,delay=0,fail=False):
+    def stub(label,delay=0,fail=False,meet=None):
         def check():
             seen.append(label)
+            if meet:
+                meet.wait()
+                met.append(label)
             time.sleep(delay)
             if fail: m['block'](label)
         check.__name__=label
@@ -409,8 +514,10 @@ def run(name,**updates):
         try: m['main'](); code=0
         except SystemExit as e: code=e.code
     return code,seen,probes,time.monotonic()-began,last(m['LOG']),err.getvalue()
-code,seen,probes,took,row,_=run('overlap',system=(.3,),npm=(.3,))
-assert code==0 and took<.55 and row['overlap'] is True,(took,row)
+# Each check waits for the other, so run one after the other they cannot both pass, however slow the machine.
+met,meet=[],threading.Barrier(2,timeout=3)
+code,seen,probes,_,row,_=run('overlap',system=(0,False,meet),npm=(0,False,meet))
+assert code==0 and sorted(met)==['npm','system'] and row['overlap'] is True,(code,met,row['steps'])
 code,seen,probes,_,row,_=run('local_gate',local=(0,True))
 assert code==2 and seen==['local'] and not probes
 code,seen,probes,_,row,err=run('both_fail',system=(.2,True),npm=(0,True))

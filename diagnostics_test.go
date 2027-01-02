@@ -131,6 +131,7 @@ func TestDiagScenarios(t *testing.T) {
 			obs("line", "http", diagComplete, remote(addrA, addrA), func(o *DiagObservation) { o.Source = "specified" }),
 			obs("system", "http", diagComplete, remote(addrB, addrA))},
 			counts{OK: 1, Severe: 1}, done{Applicable: 2, Complete: 2}, "不足以对照", map[string]string{"line": "ok", "system": "severe"}},
+		// The collector only infers this from rules and stops at a hint; see TestDiagScope.
 		{"07 detection domain has special rules", one, []DiagObservation{
 			obs("scope", "dns", diagComplete, deviation("仅代表检测域")), obs("business", "dns", diagUnverified)},
 			counts{Warn: 1, Unknown: 1}, done{Applicable: 2, Complete: 1, Unverified: 1}, "不足以对照", map[string]string{"business": "unknown"}},
