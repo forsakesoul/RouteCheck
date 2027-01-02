@@ -81,6 +81,8 @@
       diagView.consent = false;
       diagView.external = false;
     }
+    // Once true the last state is stale: its Running can no longer be trusted.
+    const diagPollingStopped = () => diagView.pollFailures >= diagPollLimit;
     function diagStopPolling() {
       diagView.seq++;
       clearTimeout(diagView.timer);
@@ -113,7 +115,7 @@
           diagView.pollFailures++;
           diagView.error = "读取诊断状态失败（第 " + diagView.pollFailures + " 次）：" + String(e?.message || e);
           if (diagView.visible) renderDiagnostics();
-          if (diagView.pollFailures >= diagPollLimit) return;
+          if (diagPollingStopped()) return;
         }
         if (diagView.state?.Running) diagSchedule(seq);
       }, 500);
@@ -280,11 +282,11 @@
     // Outside the panel, so that a folded panel never hides a round, its way out or an error.
     function diagStatusBar() {
       const running = !!diagView.state?.Running || diagView.starting;
-      const text = diagView.revoking ? "正在撤销…" : diagView.pollFailures >= diagPollLimit ? "状态未知，已停止自动读取" : running ? "正在诊断…" : diagView.state?.Message || "";
+      const text = diagView.revoking ? "正在撤销…" : diagPollingStopped() ? "状态未知，已停止自动读取" : running ? "正在诊断…" : diagView.state?.Message || "";
       return `<div class="diagStatus">
         <span role="status" class="grow">${esc(text)}</span>
         ${diagView.state?.Running ? '<button type="button" data-act="cancel" data-key="cancel">取消本轮</button>' : ""}
-        ${diagView.state?.Running && diagView.pollFailures >= diagPollLimit ? '<button type="button" data-act="retry" data-key="retry">重试读取状态</button>' : ""}
+        ${diagView.state?.Running && diagPollingStopped() ? '<button type="button" data-act="retry" data-key="retry">重试读取状态</button>' : ""}
         <button type="button" class="link" data-act="revoke" data-key="revoke" ${diagView.revoking ? "disabled" : ""}>撤销本机读取并清空</button>
         ${diagView.error ? `<p class="diagError" role="alert">${esc(diagView.error)}</p>` : ""}
       </div>`;
@@ -409,8 +411,12 @@
     function diagReportHTML() {
       const state = diagView.state, report = state?.Report;
       if (!report) {
+        if (diagPollingStopped()) {
+          return `<section class="diagCard diagEmpty"><h2>状态未知，已停止自动读取</h2>
+          <p class="muted">本轮可能仍在进行。可在页面顶部重试、取消或撤销。</p></section>`;
+        }
         if (state?.Running || diagView.starting) {
-          return `<section class="diagCard diagEmpty"><h2>第一轮诊断进行中</h2>
+          return `<section class="diagCard diagEmpty"><h2>诊断进行中</h2>
           <p class="muted">完成后结果显示在这里。本轮状态和操作在页面顶部。</p></section>`;
         }
         return `<section class="diagCard diagEmpty"><h2>还没有报告</h2>
