@@ -436,7 +436,7 @@ test("a first round in progress offers no second start and keeps the keyboard us
     p.change("consent", { checked: true });
     p.click("start");
     await p.flush();
-    assert.match(p.root.innerHTML, /第一轮诊断进行中/);
+    assert.match(p.root.innerHTML, /<h2>诊断进行中</);
     assert.doesNotMatch(p.root.innerHTML, /还没有报告|data-key="scopeOpen"/);
     assert.match(p.root.innerHTML, /data-act="revoke"/);
     if (panelHidden.test(p.root.innerHTML)) p.click("panel");
@@ -444,8 +444,118 @@ test("a first round in progress offers no second start and keeps the keyboard us
     assert.equal(p.document.activeElement.getAttribute("data-key"), "scopeToggle");
     await p.tick();
     assert.equal(p.document.activeElement.getAttribute("data-key"), "scopeToggle");
-    assert.match(p.root.innerHTML, /第一轮诊断进行中/);
+    assert.match(p.root.innerHTML, /<h2>诊断进行中</);
   }
+});
+
+const heading = (p) => /class="diagCard diagEmpty"><h2>([^<]*)</.exec(p.root.innerHTML)?.[1];
+const barText = (p) => /<span role="status" class="grow">([^<]*)</.exec(p.root.innerHTML)[1];
+const unknown = "状态未知，已停止自动读取";
+
+// A page whose round admits and then answers State from a script of "fail" or a state.
+async function admitted(extra = {}) {
+  const script = [];
+  const p = page({
+    "Diagnostics.Start": () => running(1),
+    "Diagnostics.State": () => {
+      const next = script.length ? script.shift() : "fail";
+      if (next === "fail") throw new Error("断开");
+      return next;
+    },
+    ...extra,
+  });
+  p.open();
+  p.change("consent", { checked: true });
+  p.click("start");
+  await p.flush();
+  const polls = async (n) => { for (let i = 0; i < n; i++) await p.tick(); };
+  return { p, script, polls };
+}
+
+test("a round without a report says unknown only once reading has stopped", async () => {
+  const { p, script, polls } = await admitted();
+  for (let failed = 1; failed <= 2; failed++) {
+    await polls(1);
+    assert.equal(heading(p), "诊断进行中");
+    assert.equal(barText(p), "正在诊断…");
+  }
+  await polls(1);
+  const stopped = () => {
+    assert.equal(heading(p), unknown);
+    assert.equal(barText(p), unknown);
+    assert.doesNotMatch(p.root.innerHTML, /进行中<|data-key="scopeOpen"|class="diagCard diagEmpty"[^>]*role=/);
+    for (const act of ["cancel", "retry", "revoke"]) assert.match(p.root.innerHTML, new RegExp(`data-act="${act}"`));
+  };
+  stopped();
+  const reads = p.diagCalls().length;
+  await polls(3);
+  assert.equal(p.diagCalls().length, reads);
+  p.click("retry");
+  assert.equal(heading(p), "诊断进行中");
+  script.push(running(1));
+  await polls(1);
+  assert.equal(heading(p), "诊断进行中");
+  assert.doesNotMatch(p.root.innerHTML, /读取诊断状态失败/);
+  await polls(3);
+  stopped();
+});
+
+test("cancel and revoke settle an unknown round", async () => {
+  const cancelled = { Round: 1, Running: false, Status: "cancelled", Message: "已取消，本轮没有生成报告", Report: null };
+  for (const [answer, check] of [
+    [cancelled, (p) => { assert.equal(heading(p), "还没有报告"); assert.equal(barText(p), cancelled.Message); }],
+    [syntheticState(), (p) => assert.match(p.root.innerHTML, /检测依据/)],
+  ]) {
+    const { p, polls } = await admitted({ "Diagnostics.Cancel": () => answer });
+    await polls(3);
+    p.click("cancel");
+    await p.flush();
+    check(p);
+    assert.notEqual(barText(p), unknown);
+  }
+  for (const refused of [false, true]) {
+    const { p, polls } = await admitted({ "Diagnostics.Revoke": () => { if (refused) throw new Error("通道关闭"); } });
+    await polls(3);
+    p.click("revoke");
+    await p.flush();
+    assert.equal(heading(p), "还没有报告");
+    assert.notEqual(barText(p), unknown);
+    assert.equal(/撤销诊断读取失败：通道关闭/.test(p.root.innerHTML), refused);
+    // The next round starts clean.
+    p.click("panel");
+    p.change("consent", { checked: true });
+    p.click("start");
+    await p.flush();
+    assert.equal(heading(p), "诊断进行中");
+  }
+});
+
+test("a round after one that left no report is not called the first", async () => {
+  const failed = { Round: 1, Running: false, Status: "failed", Message: "无法读取本机内核接口，本轮没有生成报告", Report: null };
+  let round = 0;
+  const p = page({ "Diagnostics.Start": () => (++round === 1 ? failed : running(round)) });
+  p.open();
+  for (const expected of ["还没有报告", "诊断进行中"]) {
+    p.change("consent", { checked: true });
+    p.click("start");
+    await p.flush();
+    assert.equal(heading(p), expected);
+  }
+  assert.doesNotMatch(p.root.innerHTML, /第一轮/);
+});
+
+test("a previous report stays on screen when reading stops, and is replaced on recovery", async () => {
+  // Round 2 is admitted while round 1's report is still the one on screen.
+  const { p, script, polls } = await admitted({ "Diagnostics.Start": () => ({ ...syntheticState(1), Round: 2, Running: true }) });
+  await polls(3);
+  assert.equal(barText(p), unknown);
+  assert.equal(heading(p), undefined);
+  assert.match(p.root.innerHTML, /以下为上一份报告（第 1 轮/);
+  script.push(syntheticState(2));
+  p.click("retry");
+  await polls(1);
+  assert.doesNotMatch(p.root.innerHTML, /以下为上一份报告/);
+  assert.match(p.root.innerHTML, /第 2 轮 ·/);
 });
 
 test("source and status filters count the rows they show and leave the summary alone", () => {

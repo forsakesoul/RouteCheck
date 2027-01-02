@@ -906,6 +906,63 @@ func TestDiagSecondSnapshotFailure(t *testing.T) {
 	}
 }
 
+// The message claims a previous report only while there is one to keep.
+func TestDiagEndMessages(t *testing.T) {
+	k := newFakeKernel()
+	d := fakeDiagnostics(k)
+	expect := func(step string, s DiagState, status, message string, report *DiagReport) {
+		t.Helper()
+		if s.Running || s.Status != status || s.Message != message || s.Report != report {
+			t.Fatalf("%s: %q %q report=%p want %p", step, s.Status, s.Message, s.Report, report)
+		}
+	}
+	// A cancelled, a failed and a timed out round, none of which yields a report.
+	unreported := func(kept string, previous *DiagReport) {
+		t.Helper()
+		gate := make(chan struct{})
+		k.set(func() { k.gate, k.ignore, k.entered = gate, true, make(chan struct{}, 64) })
+		running, _ := d.Start(consent())
+		<-k.entered
+		if s := d.Cancel(running.Round - 1); !s.Running || s.Message != "" {
+			t.Fatalf("stale cancel: %+v", s)
+		}
+		expect("cancel", d.Cancel(running.Round), "cancelled", "已取消，"+kept, previous)
+		close(gate)
+		expect("late result", settle(t, d), "cancelled", "已取消，"+kept, previous)
+
+		k.set(func() { k.gate, k.fail = nil, errors.New("x") })
+		expect("failure", round(t, d), "failed", "无法读取本机内核接口，"+kept, previous)
+
+		k.set(func() { k.gate, k.ignore, k.fail = make(chan struct{}), false, nil })
+		d.timeout = 20 * time.Millisecond
+		expect("timeout", round(t, d), "timeout", "本机接口超时，"+kept, previous)
+		d.timeout = time.Minute
+		k.set(func() { k.gate = nil })
+	}
+	// A failing second snapshot yields a partial report that replaces any previous one.
+	partial := func(step, status, message string, previous *DiagReport) *DiagReport {
+		t.Helper()
+		s := round(t, d)
+		if s.Report == nil || s.Report == previous || !s.Report.Partial {
+			t.Fatalf("%s: %+v", step, s)
+		}
+		expect(step, s, status, message, s.Report)
+		return s.Report
+	}
+	unreported("本轮没有生成报告", nil)
+	k.set(func() { k.failAfter = len(k.paths) + 7 })
+	first := partial("first partial", "failed", "无法读取本机内核接口，本轮为部分报告", nil)
+	k.set(func() { k.failAfter = 0 })
+	unreported("保留上一份报告", first)
+	d.timeout = 50 * time.Millisecond
+	d.wait = func(ctx context.Context, _ time.Duration) error { <-ctx.Done(); return ctx.Err() }
+	partial("partial over partial", "timeout", "本机接口超时，本轮为部分报告", first)
+	d.timeout = time.Minute
+	d.wait = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	d.Revoke()
+	unreported("本轮没有生成报告", nil)
+}
+
 // A value that one side did not obtain is unknown there, never a change.
 func TestDiagAcrossSnapshots(t *testing.T) {
 	for _, c := range []struct{ base, current, want string }{

@@ -186,12 +186,20 @@ func (d *Diagnostics) Start(req DiagRequest) (DiagState, error) {
 	return d.state(), nil
 }
 
+// kept says what is left when a round yields no report. Callers hold d.mu.
+func (d *Diagnostics) kept() string {
+	if d.report != nil {
+		return "保留上一份报告"
+	}
+	return "本轮没有生成报告"
+}
+
 // Cancel keeps the previous report. A stale round number changes nothing.
 func (d *Diagnostics) Cancel(round int) DiagState {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.running && round == d.round {
-		d.stop("cancelled", "已取消，保留上一份报告")
+		d.stop("cancelled", "已取消，"+d.kept())
 	}
 	return d.state()
 }
@@ -234,7 +242,7 @@ func (d *Diagnostics) run(ctx context.Context, cancel context.CancelFunc, round 
 		return
 	}
 	d.cancel, d.running = nil, false
-	kept := "保留上一份报告"
+	kept := d.kept()
 	if report != nil {
 		d.report, kept = report, "本轮为部分报告"
 	}
